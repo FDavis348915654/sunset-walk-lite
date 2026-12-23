@@ -6,7 +6,7 @@
 ## 0. 一句话现状
 
 《走到日落》第一人称散步模拟器：单文件前端（`sunset-walk-lite/index.html`，约 13 万字符）+ 零依赖 Node 联机服务（`sunset-walk-lite/server.js`）。
-当前版本 **v1.3.2**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
+当前版本 **v1.3.3**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
 
 **用户约定（必须遵守）**
 - 每次改动都要：**递增版本号**（`#ver` 文本 + `const VER` 两处同时改，每次 +0.0.1），并直接发布线上。
@@ -62,7 +62,7 @@
 
 1. 俯视：`glClearOnly()` + `drawTop()`（纯 2D 俯视 2.5D，GL 清空）。
 2. 第一人称 2D 背景：`drawSky → drawClouds → drawSun → drawMountains → drawBirds → drawGround`。
-3. `terrainClipPath()` 裁剪后：`drawRoad`（仅 `!GL.ok` 时 `drawWater`）/ `drawFog`。
+3. `terrainClipPath()` 裁剪后：仅 `!GL.ok` 时画 2D `drawRoad` / `drawWater`；然后 `drawFog`。GL 模式下公路和水都在 GL 深度层绘制。
 4. `GL.ok` 时：`drawParticles(sky)` → `drawObjectsGL(sky)`；否则回退 `drawObjects(sky)` + `drawEmotes2D()`。
 
 ### WebGL 深度层（`drawObjectsGL`）
@@ -89,7 +89,7 @@
 - `groundH(x,z)`：原丘陵 `80sin(z*.0016+.6)+40sin(z*.0031+2.1)+20sin(x*.0019+z*.0009+.9)+14sin(z*.0089+x*.0031+1.3)`；河流 `-10exp(-dr²)`；
   **小溪河谷**：中心 `creekX(z)`，水面 `creekSurf(z)=64 - z*.034 - 3.5*sin(z*.0042+.8)`（对 z 单调下降 → 水往 +z 流）；河床中心深 6、水边齐水面、岸坡 `.38/单位`；`42→reach` 处 smoothstep 接回自然地形；右侧 `reach = gap-26`（不改变路面地形，实测与旧 groundH 在路中心完全相等），左侧 `-300`。
 - `inWater(x,z,pad)`：河流半宽 `riverHalf` / 小溪 `CREEK_HALF=15`。
-- `computeSil()`：`SIL_N=64` 列、t 从 5 起步长 1.2 的射线步进求地形天际线，供 `terrainClipPath()` 裁剪 2D 背景层；**采样过疏会把路面裁掉（“背景盖住路”），别降回 40 / 1.27**。
+- `computeSil()`：`SIL_N=64` 列、t 从 5 起步长 1.2 的射线步进求地形天际线，供 `terrainClipPath()` 裁剪 2D 背景/回退层；**采样过疏会让 2D 地面轮廓和回退路面被裁坏，别降回 40 / 1.27**。
 - 2D `drawRoad` 里 `oc=terrainOcc(...)` 控制路段 alpha，`clip` 到地形轮廓；**这是当前已知“路面被背景遮住/发暗”问题要排查的地方（见 §7）**。
 
 ### 大世界与植被
@@ -124,8 +124,8 @@
 | 响应式 / FOV | `resize()` |
 | 地形/水 | `pathX / riverHalf / riverX / creekX / creekSurf / groundH / riverSurf / inWater / computeSil / terrainOcc / terrainClipPath` |
 | 区块生成 | `getChunk2 / roadObjsFor` |
-| 投影 | `proj / projRaw / projElev / clipRoadQuad` |
-| 2D 背景 | `drawSky/drawClouds/drawSun/drawMountains/drawBirds/drawGround/drawRoad/drawWater/drawFog/drawParticles` |
+| 投影 | `proj / projRaw / projElev / clipRoadQuad`；俯仰 `cam.pitch` 通过 `horizon` 偏移实现 |
+| 2D 背景 | `drawSky/drawClouds/drawSun/drawMountains/drawBirds/drawGround/drawFog/drawParticles`（`drawRoad/drawWater` 仅 `!GL.ok` 回退用） |
 | 2D 物体（回退+俯视） | `drawObjects / drawTop / drawTree / drawBush / drawBenchTop / drawPersonTop / drawPeer / drawEmoteBubble2D / drawEmotes2D` |
 | GL | `glInit / glTexFromCanvas / makeSprite / glSpritesInit / glLabel / glEmoteTex / drawObjectsGL` |
 | 联机 | `netStart / netUpdate / sendEmote / toggleEmotePanel` |
@@ -150,18 +150,15 @@
 - v1.3.0：新增地形/路面深度预写（depthOnly）+ 顶点着色器透视正确深度（`w=a_depth`）+ `computeSil` 加密到 64列/1.2。
 - v1.3.1：溪谷深度网格横断面从 9 列加密为 25 列（河槽附近 4~9 单位），修水面被矩形色块遮挡。
 - v1.3.2：横屏/桌面 FOV 优化（原来 `1.6-.22*ar` 越宽越窄；现在横屏按纵向 ≥63° 反推，16:9 约 95°、手机横屏约 106°，竖屏不变）。
-- v1.3.3（进行中）：排查「背景遮住路面」——路面远端被地形轮廓裁剪 / 半透明淡出。
+- v1.3.3：① 公路改为在 GL 深度层里绘制（`pushPoly` 颜色 + 写深度，颜色/雾与 2D `drawRoad` 一致），GL 模式下不再走 2D `drawRoad` 的地形轮廓裁剪与 `terrainOcc` 半透明淡出，修复“背景盖住/截断路面”；② 第一人称操作：`A/D`、方向键、摇杆左右改为平移（strafe），视角转向完全交给拖动；新增 `cam.pitch`，拖动画面上下可抬头/低头（`horizon = vh*.47 + bobY + tan(pitch)*focal`，俯仰限制约 ±42% 屏高对应的角度），自动走松手后 yaw/pitch 一起回正，切俯视重置 pitch。
 
 ## 7. 已知问题 / 待办
 
-1. **背景盖住路面（v1.3.2 用户反馈，当前正在修）**：
-   - 现象：直路前方远端被一段灰绿色/暗色区域盖住或截断，像背景地形压住了路。
-   - 嫌疑点：2D `drawRoad` 用 `terrainOcc(pathX(zm),zm,true)` 取 alpha（oline-of-sight 被中间地形判遮挡时整段变半透明），以及 `terrainClipPath()` 用 `sil` 裁剪路面；加上 GL 深度预写只挡 GL 物体、不会挡 2D 路。
-   - 修复方向：路是贴地表面，不应被沿线地形起伏遮挡；可让 `drawRoad` 不做 alpha 淡出 / 或独立裁剪（只排除真正被前方山脊挡住的段），`terrainOcc` 对路面使用更保守/无遮挡判定，保证路面完整；同时确认水面/GL 物体与路面深浅仍由 GL 深度处理。
-2. 河流/湖泊水面仍按 `riverSurf=groundH(riverX)+6`，尚未像小溪那样做严格单调/湖盆一致性；如需可后续处理。
-3. 地形深度预写只覆盖溪谷走廊、公路带、河岸走廊，远处其他山丘靠 `terrainOcc` 软剔除；若出现 GL 物体/水面穿山，可扩大深度带或改用完整地形网格。
-4. `publish/` 与权威源码是两份拷贝，改完一定要同步（容易忘）。
-5. 表情依赖系统 emoji 字体（沙箱无 emoji 字体会显示 tofu，真机正常）。
+1. 河流/湖泊水面仍按 `riverSurf=groundH(riverX)+6`，尚未像小溪那样做严格单调/湖盆一致性；如需可后续处理。
+2. 地形深度预写只覆盖溪谷走廊、河岸走廊、河流走廊（公路已改为 GL 实体）；远处其他山丘靠 `terrainOcc` 软剔除；若出现 GL 物体/水面穿山，可扩大深度带或改用完整地形网格。
+3. `publish/` 与权威源码是两份拷贝，改完一定要同步（容易忘）。
+4. 表情依赖系统 emoji 字体（沙箱无 emoji 字体会显示 tofu，真机正常）。
+5. 第一人称 `A/D`/摇杆左右=平移，视角只靠拖动（yaw 惯性、pitch 直接跟手）；不要再加回“左右输入转向”。
 
 ## 8. 给下一个 AI 的起手式
 

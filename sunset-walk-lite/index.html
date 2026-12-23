@@ -180,7 +180,7 @@
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
 <div id="vig"></div>
-<div id="ver">v1.3.2</div>
+<div id="ver">v1.3.3</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -224,7 +224,7 @@
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
-      <span>电脑：W/S 前后，A/D 转向</span><span>方向键同样可用</span>
+      <span>电脑：W/S 前后，A/D 平移</span><span>拖动画面上下左右看</span>
       <span>手机：左下摇杆（上下走 · 左右转）</span><span>拖动画面也能转身</span>
       <span>E / 空格：坐下</span><span>F：自动走</span>
       <span>T：暂停时间</span><span>P：存一张照片</span>
@@ -241,7 +241,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.3.2";   // 版本号：每次有改动都提升（左下角显示，方便确认线上是否已更新）
+const VER="v1.3.3";   // 版本号：每次有改动都提升（左下角显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -458,7 +458,7 @@ function phaseName(t){
 const SUN_AZ=.12, MOON_AZ=-.5;
 
 /* ================= 状态 ================= */
-const cam={x:0,z:0,yaw:0};
+const cam={x:0,z:0,yaw:0,pitch:0};
 let cs=1,sn=0,eyeH=62,eyeTarget=62,bobPhase=0,bobY=0;
 let clock=.40, paused=false, sitting=false,sitBench=null;
 let sitState="idle",sitT=0,sitA={x:0,z:0,yaw:0},sitB={x:0,z:0,yaw:0};   // 坐下/起身过渡
@@ -593,6 +593,9 @@ cv.addEventListener("pointermove",e=>{if(drag.id!==e.pointerId)return;
     return;
   }
   const dA=dx*.0052;cam.yaw+=dA;
+  // 上下拖动：抬头 / 低头（限制在当前视野的上下半角内，避免地平线跑出屏幕）
+  const pm=Math.min(1.05,Math.atan(vh*.42/Math.max(1,focal)));
+  cam.pitch=clamp(cam.pitch-dy*.0035,-pm,pm);
   drag.vel=clamp(drag.vel*.55+(dA/dt)*.45,-4,4);});
 function dragEnd(e,cancel){
   if(drag.id!==e.pointerId)return;
@@ -629,7 +632,7 @@ function toggleAuto(){
   autoWalk=!autoWalk;viewLookT=0;if(autoWalk)tapTarget=null;
   if(autoWalk&&sitting)standUp();
   drawAutoBtn();
-  if(autoWalk)say("自动走：沿路往前。可以随时拖动或左右推摇杆看风景，松手一会儿视线会回到路上；推前后才停下。",5.5);
+  if(autoWalk)say("自动走：沿路往前。可以随时拖动画面上下左右看风景，松手一会儿视线会回到路上；推摇杆或再按一次才停下。",5.5);
   else say("停下来了，自己走。",3);
 }
 $("autoBtn").addEventListener("click",e=>{e.preventDefault();toggleAuto();});
@@ -640,7 +643,7 @@ function drawViewBtn(){$("viewBtn").innerHTML="视角<small>"+(topView?"俯视":
   $("viewBtn").classList.toggle("on",topView);}
 function toggleView(){
   if(!started)return;
-  topView=!topView;tapTarget=null;topPan.x=0;topPan.z=0;drawViewBtn();
+  topView=!topView;tapTarget=null;topPan.x=0;topPan.z=0;cam.pitch=0;drawViewBtn();
   say(topView?"俯视角：点地面就朝那里走；WASD / 摇杆也能走，拖画面平移看周围。":"回到第一人称，继续走。",3.6);
 }
 $("viewBtn").addEventListener("click",e=>{e.preventDefault();toggleView();});
@@ -659,8 +662,8 @@ $("bHelp").addEventListener("click",()=>showPanel());
 function showPanel(){
   const n=Object.keys(found).length;
   let h="<h2>怎么玩</h2><div class='sub'>沿着路走就行，没有终点</div>"+
-    "<p>· 电脑：<b>W/S</b>（或 ↑/↓）前后走，<b>A/D</b>（或 ←/→）左右看，<b>Shift</b> 走慢一点。</p>"+
-    "<p>· 手机：左下<b>摇杆</b>上下走路、左右推也能转；更顺手的是手指在画面上<b>左右滑动</b>转视角（松手带一点惯性）。</p>"+
+    "<p>· 电脑：<b>W/S</b>（或 ↑/↓）前后走，<b>A/D</b>（或 ←/→）左右平移，<b>Shift</b> 走慢一点；按住画面拖动可以上下左右看。</p>"+
+    "<p>· 手机：左下<b>摇杆</b>上下走路、左右平移；手指在画面上<b>左右滑动</b>转视角、<b>上下滑动</b>抬头/低头（松手带一点横向惯性）。</p>"+
     "<p>· 路边有长椅，走近了按 <b>E / 空格</b>（或右下按钮）坐下歇一会儿。</p>"+
     "<p>· 太阳会自己落下去，天会黑，路灯会亮。按 <b>T</b> 可以把时间停住。</p>"+
     "<p>· 路上藏着 "+PICKS.length+" 种小东西，走近会自动捡起来；按 <b>P</b> 可以存一张照片。</p>"+
@@ -819,13 +822,13 @@ function update(dt){
   if(evFlags.night&&clock<.24){evFlags.night=false;evFlags.sunset=false;
     say("天又亮了。回头看，已经走了很远。",5);}
   curSky=skyAt(clock);
-  // 输入
-  let mv=0,turn=0,ivx=0,ivz=0;
+  // 输入：左右输入一律作为平移（strafe），转向完全交给拖动画面
+  let mv=0,strafe=0,ivx=0,ivz=0;
   if(keys["w"]||keys["arrowup"]){mv+=1;ivz+=1;}
   if(keys["s"]||keys["arrowdown"]){mv-=1;ivz-=1;}
-  if(keys["a"]||keys["arrowleft"]){turn-=1;ivx-=1;}
-  if(keys["d"]||keys["arrowright"]){turn+=1;ivx+=1;}
-  if(joy.id!==null){const jx=Math.abs(joy.x)<.12?0:joy.x;if(jx)sitAuto=false;turn+=jx;mv-=joy.y;ivx+=jx;ivz-=joy.y;}
+  if(keys["a"]||keys["arrowleft"]){strafe-=1;ivx-=1;}
+  if(keys["d"]||keys["arrowright"]){strafe+=1;ivx+=1;}
+  if(joy.id!==null){const jx=Math.abs(joy.x)<.12?0:joy.x;if(jx)sitAuto=false;strafe+=jx;mv-=joy.y;ivx+=jx;ivz-=joy.y;}
   if(!topView){
     if(drag.id===null&&Math.abs(drag.vel)>.05){cam.yaw+=drag.vel*dt;drag.vel*=Math.exp(-dt*7);}
   }else if(drag.id===null){   // 俯视：松开拖动后视野缓慢回到自己身上
@@ -833,8 +836,8 @@ function update(dt){
     topPan.z+=(0-topPan.z)*Math.min(1,dt*5);
   }
   if(sitting){
-    if(sitState!=="up"&&(Math.abs(mv)>.3||Math.abs(turn)>.3||Math.abs(ivx)>.3||Math.abs(ivz)>.3))standUp();
-    mv=0;turn=0;ivx=0;ivz=0;
+    if(sitState!=="up"&&(Math.abs(mv)>.3||Math.abs(strafe)>.3||Math.abs(ivx)>.3||Math.abs(ivz)>.3))standUp();
+    mv=0;strafe=0;ivx=0;ivz=0;
   }
   // 坐下/起身过渡：位置、眼高一起平滑过去（smoothstep）；只有坐下时转身面向椅子正面，
   // 起身时保持当下朝向（人起身不会记得/转回坐下前的朝向）
@@ -852,22 +855,22 @@ function update(dt){
   }
   // 自动走：位置沿小路自动前进，视角完全交给你——边走边转头看风景，停手 2.2 秒后视线慢慢回到路上
   if(autoWalk){
-    if(Math.abs(mv)>.25||(topView&&Math.hypot(ivx,ivz)>.25)){stopAuto();say("好，交给你了。",2.5);}
+    if(Math.abs(mv)>.25||Math.abs(strafe)>.25||(topView&&Math.hypot(ivx,ivz)>.25)){stopAuto();say("好，交给你了。",2.5);}
     else{
       const ahead=cam.z+140,tx=pathX(ahead);
       let hx=tx-cam.x,hz=ahead-cam.z;const hl=Math.hypot(hx,hz)||1;hx/=hl;hz/=hl;
       autoDirX=hx;autoDirZ=hz;
-      const turning=!topView&&(Math.abs(turn)>.05||drag.id!==null||Math.abs(drag.vel)>.2);
+      const turning=!topView&&(drag.id!==null||Math.abs(drag.vel)>.2);
       if(turning)viewLookT=2.2;else viewLookT=Math.max(0,viewLookT-dt);
       if(viewLookT<=0){
         let d=Math.atan2(hx,hz)-cam.yaw;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;
         const k=(topView?4:1.6)*dt;
         cam.yaw+=clamp(d,-k,k);
+        cam.pitch+=(0-cam.pitch)*Math.min(1,dt*1.6);   // 松手后视线（含俯仰）慢慢回到路上
       }
       mv=1;
     }
   }
-  cam.yaw+=turn*2.1*dt;
   const sp=keys["shift"]?44:76;
   let vx=0,vz=0,spd=0;
   if(topView){
@@ -889,11 +892,16 @@ function update(dt){
       }
     }
   }else{
-    mv=clamp(mv,-1,1);
-    if(Math.abs(mv)>.08){
-      if(autoWalk){vx=autoDirX;vz=autoDirZ;}
-      else{vx=Math.sin(cam.yaw)*Math.sign(mv);vz=Math.cos(cam.yaw)*Math.sign(mv);}
-      spd=Math.abs(mv);
+    // 第一人称：W/S 前后 + A/D、摇杆左右为平移（strafe）；视角只由拖动画面控制
+    mv=clamp(mv,-1,1);strafe=clamp(strafe,-1,1);
+    const il=Math.hypot(mv,strafe);
+    if(il>.08){
+      if(autoWalk){vx=autoDirX;vz=autoDirZ;spd=1;}
+      else{
+        const hx=Math.sin(cam.yaw),hz=Math.cos(cam.yaw),rx=Math.cos(cam.yaw),rz=-Math.sin(cam.yaw);
+        const k=Math.min(1,il)/il;
+        vx=(hx*mv+rx*strafe)*k;vz=(hz*mv+rz*strafe)*k;spd=Math.min(1,il);
+      }
     }
   }
   const moving=spd>.08;
@@ -919,7 +927,7 @@ function update(dt){
   cs=Math.cos(cam.yaw);sn=Math.sin(cam.yaw);
   if(sitState!=="down"&&sitState!=="up")eyeH=lerp(eyeH,eyeTarget,Math.min(1,dt*4));
   bobY=lerp(bobY,moving?Math.sin(bobPhase)*1.7:0,Math.min(1,dt*10));
-  horizon=vh*.47+bobY;
+  horizon=vh*.47+bobY+Math.tan(cam.pitch||0)*focal;
   if(sitting&&sitState==="sit"&&sitAuto&&drag.id===null&&sitBench&&!topView){ // 坐稳后视线对回椅子正面，拖动就交还给你
     let d=sitBench.a-cam.yaw;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;
     cam.yaw+=d*Math.min(1,dt*1.6);
@@ -2193,14 +2201,37 @@ function drawObjectsGL(sky){
       pushPoly(pts,[fT,fT,fT,fT],.88,.96,.99,al,1);
     }
   }
-  // 深度预写（只写 z-buffer、不出颜色）：溪谷/河岸走廊地形 + 公路路面。
-  // 它们只参与遮挡：水面、人物、树等都会被前方隆起的地面或路面正确挡住。
+  // 公路：直接在 GL 深度层里绘制（路面颜色 + 写深度），不再走 2D drawRoad 的轮廓裁剪/透明淡出；
+  // 不会被背景地形盖住或截断，也能与水面、树、人物、长椅正确互相遮挡。
+  {
+    const ROAD_OFF=[-1,-.5,0,.5,1];
+    for(const [d0,d1] of GL.WSEGS)for(const sgn of [1,-1]){
+      const zA=cam.z+sgn*d0,zB=cam.z+sgn*d1,zLo=Math.min(zA,zB),zHi=Math.max(zA,zB);
+      const pLo=pathX(zLo),pHi=pathX(zHi);
+      const A=ROAD_OFF.map(k=>pLo+k*(HALF+2)),B=ROAD_OFF.map(k=>pHi+k*(HALF+2));
+      for(let i=0;i<4;i++){
+        const quad=[{x:B[i],z:zHi},{x:B[i+1],z:zHi},{x:A[i+1],z:zLo},{x:A[i],z:zLo}];
+        const cp=clipRoadQuad(quad);if(cp.length<3)continue;
+        const pts=[],fts=[];
+        for(const q of cp){
+          const pr=projRaw(q.x,q.z);
+          pts.push({x:pr.x,y:pr.y,f:Math.max(ROAD_NEAR,pr.f)});
+          fts.push(clamp(pr.f/2200,0,1)*.92);
+        }
+        let minx=1e9,maxx=-1e9,miny=1e9,maxy=-1e9;
+        for(const q of pts){if(q.x<minx)minx=q.x;if(q.x>maxx)maxx=q.x;if(q.y<miny)miny=q.y;if(q.y>maxy)maxy=q.y;}
+        if(maxx<-20||minx>vw+20||maxy<-20||miny>vh+20)continue;
+        pushPoly(pts,fts,212/255,196/255,158/255,1,3);
+      }
+    }
+  }
+  // 深度预写（只写 z-buffer、不出颜色）：溪谷/河岸走廊地形。
+  // 它们只参与遮挡：水面、人物、树等都会被前方隆起的地面正确挡住。
   // 横断面在河道附近加密（否则粗三角面会跨过河槽，把水面切成一块块色块）。
   {
     if(!GL.DSEGS){const a=[];let d=0;while(d<1650){const st=d<160?30:d<500?80:d<1000?160:240;a.push([d,Math.min(1650,d+st)]);d+=st;}GL.DSEGS=a;}
     const CREEK_OFF=[-300,-230,-170,-120,-85,-60,-42,-30,-22,-15,-9,-4,0,4,9,15,22,30,42,60,85,120,170,230,300];
     const RIVER_F=[-1.45,-1.25,-1,-.8,-.6,-.4,-.2,0,.2,.4,.6,.8,1,1.25,1.45];
-    const ROAD_OFF=[-1,-.5,0,.5,1];
     const strip=(colsFn)=>{
       for(const [d0,d1] of GL.DSEGS)for(const sgn of [1,-1]){
         const zA=cam.z+sgn*d0,zB=cam.z+sgn*d1,zLo=Math.min(zA,zB),zHi=Math.max(zA,zB);
@@ -2221,13 +2252,11 @@ function drawObjectsGL(sky){
       const c=creekX(z),l=c-300,r=c+Math.max(72,Math.min(300,pathX(z)-c-HALF-2));
       return CREEK_OFF.map(o=>Math.min(r,Math.max(l,c+o)));
     };
-    const roadCols=z=>{const p=pathX(z);return ROAD_OFF.map(k=>p+k*(HALF+2));};
     const riverCols=z=>{
       const c=riverX(z),w=riverHalf(z),l=Math.max(pathX(z)+HALF+2,c-w-150),r=c+w+150;
       return RIVER_F.map(f=>Math.min(r,Math.max(l,c+f*w)));
     };
     strip(creekCols);
-    strip(roadCols);
     strip(riverCols);
   }
   const lim=1650;
@@ -2440,7 +2469,7 @@ function draw(){
   drawSky(sky);drawClouds(sky);drawSun(sky);drawMountains(sky);drawBirds(sky);
   drawGround(sky);
   ctx.save();terrainClipPath();ctx.clip();
-  drawRoad(sky);if(!GL.ok)drawWater(sky);drawFog(sky);
+  if(!GL.ok){drawRoad(sky);drawWater(sky);}drawFog(sky);
   ctx.restore();
   if(GL.ok){drawParticles(sky);drawObjectsGL(sky);}
   else{drawObjects(sky);drawParticles(sky);drawEmotes2D();}
@@ -2461,7 +2490,7 @@ window.__leaves=()=>LEAVES.filter(l=>l.live).map(l=>({x:Math.round(l.x),z:Math.r
 window.__walk=()=>{let nearest=null;for(const p of net.peers.values()){const d=Math.round(Math.hypot(p.x-cam.x,p.z-cam.z));if(nearest===null||d<nearest)nearest=d;}
   return{ver:VER,top:topView,panX:Math.round(topPan.x),panZ:Math.round(topPan.z),clock:+clock.toFixed(3),phase:phaseName(clock),paused,sitting,sitState,sitT:+sitT.toFixed(2),auto:autoWalk,
   peers:net.peers.size,net:net.ok,nearest,myEmote:myEmote?myEmote.e:null,
-  x:Math.round(cam.x),z:Math.round(cam.z),yaw:+cam.yaw.toFixed(2),gh:Math.round(camGroundY),dist:Math.round(distTotal),
+  x:Math.round(cam.x),z:Math.round(cam.z),yaw:+cam.yaw.toFixed(2),pitch:+cam.pitch.toFixed(2),gh:Math.round(camGroundY),dist:Math.round(distTotal),
   steps:Math.floor(steps),found:Object.keys(found).length,picked:picked.size,nearBench:!!nearBench,eye:+eyeH.toFixed(1),
   fov:+(2*Math.atan((vw/2)/focal)*180/Math.PI).toFixed(1)};};
 window.__walkAt=(t)=>{clock=((t%1)+1)%1;evFlags={sunset:false,night:false,day:false};};
