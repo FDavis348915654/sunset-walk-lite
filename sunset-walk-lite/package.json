@@ -1,0 +1,10 @@
+{
+  "name": "sunset-walk-lite",
+  "version": "1.0.0",
+  "private": true,
+  "description": "走到日落 · 第一人称散步模拟器（单文件 WebGL 深度层 + 同源 WebSocket 联机）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  }
+}

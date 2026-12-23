@@ -1,0 +1,25 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.zip
+*.tar.gz
+*.7z
+
+# 本地部署目录（由 sunset-walk-lite 同步过去的发布副本，不进仓库）
+publish/
+
+# 平台 / 编辑器 / 系统
+.codebuddy/
+.cloudstudio
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 日志与临时文件
+*.log
+*.tmp
+*.bak
+__pycache__/
+*.py[cod]
+.pytest_cache/
