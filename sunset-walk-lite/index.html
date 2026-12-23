@@ -180,7 +180,7 @@
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
 <div id="vig"></div>
-<div id="ver">v1.3.3</div>
+<div id="ver">v1.3.4</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -221,11 +221,12 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.3.4</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
       <span>电脑：W/S 前后，A/D 平移</span><span>拖动画面上下左右看</span>
-      <span>手机：左下摇杆（上下走 · 左右转）</span><span>拖动画面也能转身</span>
+      <span>手机：左下摇杆（前后走 · 左右平移）</span><span>拖动画面上下左右看</span>
       <span>E / 空格：坐下</span><span>F：自动走</span>
       <span>T：暂停时间</span><span>P：存一张照片</span>
     </div>
@@ -241,7 +242,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.3.3";   // 版本号：每次有改动都提升（左下角显示，方便确认线上是否已更新）
+const VER="v1.3.4";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -637,7 +638,7 @@ function toggleAuto(){
 }
 $("autoBtn").addEventListener("click",e=>{e.preventDefault();toggleAuto();});
 drawAutoBtn();
-$("ver").textContent=VER;
+$("ver").textContent=VER;const vv=$("veilVer");if(vv)vv.textContent=VER;
 function stopAuto(){if(autoWalk){autoWalk=false;drawAutoBtn();}}
 function drawViewBtn(){$("viewBtn").innerHTML="视角<small>"+(topView?"俯视":"第一人称")+"</small>";
   $("viewBtn").classList.toggle("on",topView);}
