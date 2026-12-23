@@ -22,6 +22,8 @@
 | `docs/screenshots/` | 游戏截图（README 展示用） |
 | `legacy/early-walk.html` | 最早的步行原型留档 |
 | `README.md` | 本文件 |
+| `AGENTS.md` | **跨 AI / 跨电脑开发记录**：架构、约定、联机协议、踩坑与迭代历史（接手先读） |
+| `CODEBUDDY.md` | 指向 `AGENTS.md` 的入口 |
 | `LICENSE` | MIT |
 | `.gitignore` | 版本控制排除规则 |
 

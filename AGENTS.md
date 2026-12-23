@@ -1,0 +1,170 @@
+# 开发记录 / AI 协作说明（sunset-walk-lite）
+
+> 给下一个接手这个项目的 AI 或开发者看：先读本文件，再读根目录 `README.md`。
+> 这里记录工程结构、当前实现、硬性约定、踩坑和迭代历史，保证换电脑 / 换 AI 也能直接继续开发。
+
+## 0. 一句话现状
+
+《走到日落》第一人称散步模拟器：单文件前端（`sunset-walk-lite/index.html`，约 13 万字符）+ 零依赖 Node 联机服务（`sunset-walk-lite/server.js`）。
+当前版本 **v1.3.2**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
+
+**用户约定（必须遵守）**
+- 每次改动都要：**递增版本号**（`#ver` 文本 + `const VER` 两处同时改，每次 +0.0.1），并直接发布线上。
+- 自测要主动多找问题；改完用无头 / Xvfb + Chrome 跑真实截图验证，别只读代码。
+- 技术回复给具体函数名、文件路径、关键代码；文档用中文。
+- 偏好简单实用方案，避免过度设计；确认方案后直接改代码，不要只给建议。
+- 目前**不迁 three.js**（用户明确说画面风格特别，先不用 three.js）；继续用「2D Canvas 背景 + 自研 WebGL 深度层」混合管线。
+
+## 1. 仓库结构与工作流
+
+```text
+/workspace                      ← GitHub 仓库根目录（main）
+├── AGENTS.md                   ← 本文件（跨 AI 开发记录）
+├── CODEBUDDY.md                ← 指向本文件
+├── README.md                   ← 项目说明 / 操作 / 技术要点
+├── LICENSE                     ← MIT
+├── .gitignore
+├── docs/screenshots/           ← README 用的截图
+├── legacy/early-walk.html      ← 最早的原型留档
+├── sunset-walk-lite/           ← **权威源码目录**
+│   ├── index.html              ← 全部游戏代码（改这个）
+│   ├── server.js               ← 静态服务 + 同源 WebSocket 联机
+│   ├── package.json
+│   └── package-lock.json
+└── publish/                    ← 本地部署副本（已 .gitignore，不进仓库）
+    ├── index.html              ← 由 sunset-walk-lite/index.html 拷贝
+    ├── server.js / package*.json
+```
+
+- **改代码只改 `sunset-walk-lite/index.html`**（联机改 `sunset-walk-lite/server.js`）。
+- 发布线上时把文件同步到 `publish/`（部署平台目录），然后调发布脚本（当前沙箱路径）：
+  ```bash
+  cp /workspace/sunset-walk-lite/index.html /workspace/publish/index.html
+  cp /workspace/sunset-walk-lite/server.js /workspace/publish/server.js
+  cp /workspace/sunset-walk-lite/package.json /workspace/publish/package.json
+  node --check /tmp/sw.js   # 把 <script> 抽出来做语法检查
+  node /root/.codebuddy/skills/sites/scripts/publish.js --dir /workspace/publish --language node
+  ```
+  （其他机器上如没有该发布脚本，直接把 `publish/` 当作 Node 项目 `node server.js` 部署即可。）
+- 本地预览联机：`cd sunset-walk-lite && node server.js`（默认 3000 端口，`PORT` 可覆盖）；`index.html` 直接双击也能单机玩。
+- Git：`origin = https://github.com/FDavis348915654/sunset-walk-lite.git`，分支 `main`。
+  当前沙箱 **SSH 出站被网络拦截**，统一用 HTTPS + `gh` 凭据推送（`gh auth setup-git` 后 `git push origin main`）。
+- 原 `publish/` 和 `.cloudstudio`、`.codebuddy/` 都被 `.gitignore` 排除，不要提交。
+
+## 2. 渲染管线（核心）
+
+文件 `sunset-walk-lite/index.html` 单文件内是 IIFE 结构，约 2500 行。画面分两层 canvas：
+
+- `#game`（Canvas 2D，z-index 0）：背景/地面/路/雾/粒子，以及无 WebGL 时的 2D 回退。
+- `#gl`（WebGL，z-index 1，透明叠在 2D 上）：所有需要真实遮挡的物体，**统一 z-buffer**。
+
+### 每帧顺序（`draw()`）
+
+1. 俯视：`glClearOnly()` + `drawTop()`（纯 2D 俯视 2.5D，GL 清空）。
+2. 第一人称 2D 背景：`drawSky → drawClouds → drawSun → drawMountains → drawBirds → drawGround`。
+3. `terrainClipPath()` 裁剪后：`drawRoad`（仅 `!GL.ok` 时 `drawWater`）/ `drawFog`。
+4. `GL.ok` 时：`drawParticles(sky)` → `drawObjectsGL(sky)`；否则回退 `drawObjects(sky)` + `drawEmotes2D()`。
+
+### WebGL 深度层（`drawObjectsGL`）
+
+顶点 10 个 float：`pos(2) depth(1) fogT(1) uv(2) col(4)`；单位置索引，不排序顶点，直接按桶拼进 `GL.verts` 后一次 `bufferData`。
+
+着色器：`gl_Position = vec4(ndc.xy*w, z*w, w)`，**w = 视深度 a_depth**，实现透视正确深度插值（不要改回 `w=1`，否则大面片内部深度会偏）。`near=8, far=1690`；预乘 alpha，混合 `ONE, ONE_MINUS_SRC_ALPHA`。
+
+桶（按绘制顺序）：
+1. **depthOnly**（`pushPoly(..., kind=4)`）：只写深度、`colorMask(false)`。包含三组深度预写条带：
+   - 溪谷走廊：横断面 `CREEK_OFF` 25 列（河道 ±15 内加密到 4~9 单位，避免粗三角面跨过河槽把水切块），纵向 `GL.DSEGS`（30/80/160/240 单位，近密远疏）；
+   - 公路条带：`ROAD_OFF` 5 列 × `pathX±(HALF+2)`；
+   - 河流/湖岸：`RIVER_F` 15 列按 `riverHalf` 比例。
+   地形深度带 `+1.2` 偏移防 z-fight。**曾因横断面采样太粗（9 列）导致水面出现矩形色块，改密后修复**。
+2. **solid**（写深度、混合普通）：长椅面（`benchGL`，11 盒 66 面 `BENCH_FACES`）+ **水面**（`pushPoly(..., kind=3)`，小溪用 `creekSurf`、河流用 `riverSurf`，按 `GL.WSEGS` 16/36/84/150 切段，每段 `terrainOcc<.1` 跳过）+ 水面细水纹放在 sprites 桶（depth 减 3 浮在水面上）。
+3. **sprites**（只测深度不写深度，按 depth 远→近排序）：树/草/花/灌木/石头/树苗/芦苇/蕨/路牌/路灯/小发现/长椅影子/人物/蝴蝶/落叶/水纹。人物 `SPR.peer[peerFrame(pr)]`：0 站立 + 1~4 行走帧。
+4. **adds**（`blendFunc(ONE, ONE)`）：夜灯光晕。
+5. **overlay**（`disable(DEPTH_TEST)`）：其他玩家名字牌（`glLabel` 纹理缓存）+ 表情气泡（`glEmoteTex` 缓存）+ 自己发出的表情（屏幕中下方）。
+
+图集：`glSpritesInit()` 用 `makeSprite` 复用 2D 绘制函数生成各帧，`1024×768` shelf packing，`glTexFromCanvas` 做 CPU 预乘 + 垂直翻转。所有 sprite 从 `GL.SPR` 取 UV；`GL.atlas` 绑定一次。
+
+### 地形与水体
+
+- `groundH(x,z)`：原丘陵 `80sin(z*.0016+.6)+40sin(z*.0031+2.1)+20sin(x*.0019+z*.0009+.9)+14sin(z*.0089+x*.0031+1.3)`；河流 `-10exp(-dr²)`；
+  **小溪河谷**：中心 `creekX(z)`，水面 `creekSurf(z)=64 - z*.034 - 3.5*sin(z*.0042+.8)`（对 z 单调下降 → 水往 +z 流）；河床中心深 6、水边齐水面、岸坡 `.38/单位`；`42→reach` 处 smoothstep 接回自然地形；右侧 `reach = gap-26`（不改变路面地形，实测与旧 groundH 在路中心完全相等），左侧 `-300`。
+- `inWater(x,z,pad)`：河流半宽 `riverHalf` / 小溪 `CREEK_HALF=15`。
+- `computeSil()`：`SIL_N=64` 列、t 从 5 起步长 1.2 的射线步进求地形天际线，供 `terrainClipPath()` 裁剪 2D 背景层；**采样过疏会把路面裁掉（“背景盖住路”），别降回 40 / 1.27**。
+- 2D `drawRoad` 里 `oc=terrainOcc(...)` 控制路段 alpha，`clip` 到地形轮廓；**这是当前已知“路面被背景遮住/发暗”问题要排查的地方（见 §7）**。
+
+### 大世界与植被
+
+- 区块 `CH=CG=240`，`getChunk2(cx,cz)` 按确定性随机生成树木/草/花/灌木/石头/树苗/芦苇/蕨/花海，`inWater(x,z,6)` 剔除水中物件；离相机 >14 块清理；`BOUND=2600` 可走横向边界，`GENPAD=1900`。
+- 道路物件 `roadObjsFor(cz)`：每 6 块路灯、每 10 块长椅（`cz%10==5`）、每 12 块路牌、26% 概率小发现。
+- 视角：`resize()` 里竖屏保持 `hfov=1.6-.22*ar`；横屏 `hfovWide=2atan(tan(.55)*ar)`，取 max 并 clamp 到 1.95（横屏纵向约 63°、水平 95~106°）。
+- 俯视：`TILT=.62`、`EO=1/TILT`，`topView` 开关（V / 视角按钮）；点击地面 `tapTarget` 走过去；`topPan` 拖动平移；人物/长椅/水/联机玩家与表情均 2D 绘制。
+
+### 交互状态机
+
+- 坐椅：`sitting/sitState: idle|down|sit|up`、`sitT`、`SIT_DUR=.52`、`benchSeat(o)`；仅 `down` 时插值 yaw 转向椅面，`up` 保持当前朝向；坐稳后跳过该椅渲染；俯视用 `drawPersonTop(...,seated)`。
+- 自动走：`autoWalk`、`autoDirX/Z` 沿路；视角与移动解耦（`viewLookT=2.2` 松手后回正）；前后输入/坐下/F 停止。
+- 照片：`snap()` 生成下载 canvas；小发现：`PICKS` 8 种，`picked/found`；统计存 `localStorage("sunset_stat")`（注意：只累计 dist/steps，位置每次重开从 z=0 开始，所以截图里程 ≠ 当前 z）。
+- 音频：WebAudio 合成，`AC`/`master.gain=.62`，`softTone` 分解和弦，`toggleSound` 统一开关。
+
+## 3. 联机
+
+- 客户端 `net`：`netStart()` 连 `ws(s)://location.host/ws?room=<room|默认lobby>`；`net.me="散步者NNNN"`；`net.sendT` 每 0.12s 发 `{t:"pos",x,z,y}`（服务端丢弃 yaw）；`net.peers` 指数插值 `*.7*dt`（实际 `(tx-x)*min(1,dt*7)`）。
+- 收到 `{t:"p"}` 建 peer：`{x,z,tx,tz,n,last,dirx,dirz,spd,walk,ph,emote}`；`{t:"emote"}` 设置 `pr.emote={e,t0}`；`{t:"bye"}` 删除；6s 无消息删除；断线 6s 重连，失败退回单机（`#netBadge` 显示“单机散步”）。
+- 行走动画速度由「目标-当前位置滞后量 ×7」估算（`netUpdate`），驱动 `walk/ph/peerFrame/peerPose`；俯视朝向用 `dirx/dirz`。
+- 表情：`EMOTES=["👋","❤️","😄","👍","😮","😢","🙏","✨"]`；`sendEmote(e)` 本地 `myEmote` + 发送 `{t:"emote",e}`；按钮 `#emoteBtn` / 面板 `#emotePanel`，快捷键 G；气泡显示 2.8s 上飘淡出。
+- `server.js`：零依赖手写 RFC6455，`/ws` upgrade，按 `room` 分组（`[^\w-]` 过滤，24 字符内，60 人上限），转发 `pos→p` 与 `emote`（每人 250ms 限频，`Array.from` 截 2 个码点），不保存状态；30s ping；静态文件服务 + `/health`。
+- `sharecode` 参数客户端会带上，但服务端目前不校验（勿当密码）。
+- 自测钩子（页面内，供自动化）：`window.__walk()`、`__walkAt(t)`、`__walkTp/__walkSet/__walkPlace`、`__gl()`（含 stats: solid/sprites/water/depth/names）、`__creekInfo(z)`、`__peerAdd/__peerMove/__peerDel/__peerEmote/__peerState`。
+
+## 4. 源码快速索引（`sunset-walk-lite/index.html`）
+
+| 功能 | 位置/名字 |
+|---|---|
+| 版本号 | `#ver` 文本 + `const VER="v..."`（两处一起改） |
+| 响应式 / FOV | `resize()` |
+| 地形/水 | `pathX / riverHalf / riverX / creekX / creekSurf / groundH / riverSurf / inWater / computeSil / terrainOcc / terrainClipPath` |
+| 区块生成 | `getChunk2 / roadObjsFor` |
+| 投影 | `proj / projRaw / projElev / clipRoadQuad` |
+| 2D 背景 | `drawSky/drawClouds/drawSun/drawMountains/drawBirds/drawGround/drawRoad/drawWater/drawFog/drawParticles` |
+| 2D 物体（回退+俯视） | `drawObjects / drawTop / drawTree / drawBush / drawBenchTop / drawPersonTop / drawPeer / drawEmoteBubble2D / drawEmotes2D` |
+| GL | `glInit / glTexFromCanvas / makeSprite / glSpritesInit / glLabel / glEmoteTex / drawObjectsGL` |
+| 联机 | `netStart / netUpdate / sendEmote / toggleEmotePanel` |
+| 交互 | `update / doInteract / benchSeat / standUp / toggleView / toggleAuto / snap` |
+
+## 5. 测试与验证方式
+
+仓库本身不带测试脚本；历史验证用的临时脚本在沙箱 `/tmp`（如 `peer_test*.py`, `creek_test.py`, `water_test.py`, `depth_test.py`, `block_test.py`, `fov_test.py`, `audit.py`）。核心手段：
+- 语法：抽取 `<script>` 到 `/tmp/sw.js` 后 `node --check`。
+- 无头 Chromium（`--headless=new --disable-gpu`）：验证 2D 回退路径、UI 布局、逻辑边界。
+- **Xvfb + google-chrome（SwiftShader/ANGLE）**：验证 WebGL 路径（`glh.py` 风格：`/json/list` + CDP，`preexec_fn=os.setsid`，结束 killpg）。可截图对比、`window.__gl()` 看 errs/stats、`__peerAdd` + `__peerMove` 模拟联机、`__creekInfo` 验单调/断面。
+- 每次改完至少检查：console exception、`__gl().errs`、关键视角截图（路上、溪边、俯视、夜晚/清晨、横屏/竖屏）。
+- 联机协议可用两个 Python websocket 客户端对 `server.js` 验证。
+
+## 6. 迭代历史（近期）
+
+- v1.2.5：WebGL 真 z-buffer + 预乘 alpha + 图集合批；修边缘亮线。
+- v1.2.6：联机名字牌进 GL 置顶（不再被草树遮挡）；他人 4 帧行走动画 + 俯视朝向；新增联机表情（按钮/面板/G，服务端转发限频，气泡 2.8s）。
+- v1.2.7：窄屏顶部 UI 紧凑布局（≤520px 隐藏分隔线/缩小按钮、≤359px 隐藏步数、HUD max-width 防重叠、netBadge 下移）。
+- v1.2.8：小溪改为单调下降水面 `creekSurf` + 河谷断面（河床-6、岸边抬升、右侧不碰路面）+ 顺流水纹。
+- v1.2.9：小溪/河流水面从 2D 移入 WebGL 深度层（`pushPoly`、solid 写深度、水纹进 sprites）。
+- v1.3.0：新增地形/路面深度预写（depthOnly）+ 顶点着色器透视正确深度（`w=a_depth`）+ `computeSil` 加密到 64列/1.2。
+- v1.3.1：溪谷深度网格横断面从 9 列加密为 25 列（河槽附近 4~9 单位），修水面被矩形色块遮挡。
+- v1.3.2：横屏/桌面 FOV 优化（原来 `1.6-.22*ar` 越宽越窄；现在横屏按纵向 ≥63° 反推，16:9 约 95°、手机横屏约 106°，竖屏不变）。
+- v1.3.3（进行中）：排查「背景遮住路面」——路面远端被地形轮廓裁剪 / 半透明淡出。
+
+## 7. 已知问题 / 待办
+
+1. **背景盖住路面（v1.3.2 用户反馈，当前正在修）**：
+   - 现象：直路前方远端被一段灰绿色/暗色区域盖住或截断，像背景地形压住了路。
+   - 嫌疑点：2D `drawRoad` 用 `terrainOcc(pathX(zm),zm,true)` 取 alpha（oline-of-sight 被中间地形判遮挡时整段变半透明），以及 `terrainClipPath()` 用 `sil` 裁剪路面；加上 GL 深度预写只挡 GL 物体、不会挡 2D 路。
+   - 修复方向：路是贴地表面，不应被沿线地形起伏遮挡；可让 `drawRoad` 不做 alpha 淡出 / 或独立裁剪（只排除真正被前方山脊挡住的段），`terrainOcc` 对路面使用更保守/无遮挡判定，保证路面完整；同时确认水面/GL 物体与路面深浅仍由 GL 深度处理。
+2. 河流/湖泊水面仍按 `riverSurf=groundH(riverX)+6`，尚未像小溪那样做严格单调/湖盆一致性；如需可后续处理。
+3. 地形深度预写只覆盖溪谷走廊、公路带、河岸走廊，远处其他山丘靠 `terrainOcc` 软剔除；若出现 GL 物体/水面穿山，可扩大深度带或改用完整地形网格。
+4. `publish/` 与权威源码是两份拷贝，改完一定要同步（容易忘）。
+5. 表情依赖系统 emoji 字体（沙箱无 emoji 字体会显示 tofu，真机正常）。
+
+## 8. 给下一个 AI 的起手式
+
+1. 读 `README.md`、本文件、`sunset-walk-lite/index.html` 顶部注释与 `draw()`。
+2. 先跑一次页面，确认 `window.__gl().ok === true`、版本号、无报错。
+3. 改代码 → 两处递增版本号 → 抽脚本 `node --check` → Xvfb+Chrome 截图自测 → 同步 `publish/` → 发布线上 → `git add/commit/push origin main`（HTTPS）。
