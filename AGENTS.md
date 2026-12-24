@@ -6,7 +6,7 @@
 ## 0. 一句话现状
 
 《走到日落》第一人称散步模拟器：单文件前端（`sunset-walk-lite/index.html`，约 13 万字符）+ 零依赖 Node 联机服务（`sunset-walk-lite/server.js`）。
-当前版本 **v1.4.2**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
+当前版本 **v1.4.3**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
 
 **用户约定（必须遵守）**
 - 每次改动都要：**递增版本号**（`#ver` 文本 + `const VER` + 出发界面 `#veilVer` 同步改，每次 +0.0.1），并直接发布线上。
@@ -153,6 +153,7 @@
 - v1.3.0：新增地形/路面深度预写（depthOnly）+ 顶点着色器透视正确深度（`w=a_depth`）+ `computeSil` 加密到 64列/1.2。
 - v1.3.1：溪谷深度网格横断面从 9 列加密为 25 列（河槽附近 4~9 单位），修水面被矩形色块遮挡。
 - v1.3.2：横屏/桌面 FOV 优化（原来 `1.6-.22*ar` 越宽越窄；现在横屏按纵向 ≥63° 反推，16:9 约 95°、手机横屏约 106°，竖屏不变）。
+- v1.4.3：修复“路面与地面交错”——`groundH` 小溪右岸 `reach` 与深度预写 `ckRight` 原用 `gap-26`，伸进路面左侧约 30 单位（`pathX-26..pathX-56`），既拉低路左半地形，又让河岸深度网格与路面在左缘交错成绿色楔形/锯齿；统一改为 `gap-HALF-2`（止于路面左缘 `pathX-58`），与右侧 `creekCols` 早期口径一致。实测 z≈69027（里程 ~1919m）小溪最近路段，路缘恢复笔直干净。
 - v1.4.2：性能优化（目标 60fps）——① 去掉 `.glass` / `#caption` 的 `backdrop-filter`（动态画布上的实时模糊在移动端极贵）与整屏 `#vig` CSS 叠层，改用不透明度更高的半透明底色；② WebGL 上下文 `antialias:false, preserveDrawingBuffer:false, powerPreference:"high-performance"`（拍照改为 `snapReq` 在下一次 `draw()` 同帧末尾 `snapNow()` 抓取）；③ 主循环**动态分辨率**：`ftAvg>19.2ms` 逐档降 `dprCap`、`<13.2ms` 连续两次升回，范围 `0.65~dprMax`（触屏 1.5 / 桌面 2）；④ `computeSil` 缓存相对地平线的 `silRel`，位置/朝向/眼高变化超阈值才重算；⑤ 俯视隐藏 `#gl` 层，`Path2D` 合并小草/野花/树影/树干（注意每个 ellipse 前 moveTo，否则子路径间会连成怪色块）；⑥ 天空已铺满整屏，去掉 `clearRect`。实测本机 SwiftShader：基准 18/21/15/7fps → 优化后 35/42/35/13fps（约 1.8~2x）；真实 GPU 上配合模糊移除与动态分辨率可稳 60。
 - v1.4.1：① 溪流近景水面锯齿同因修复：深度预写关闭水下溪床，`creek` 也改只写两岸坡地（`CREEK_BANK_OFF` 左岸到 300、右岸到 `reach` 路缘前），与 `ckLeft/ckRight` 两列带；② 水不再限制移动：删除 `inWater` 挡路判断，小溪/湖泊可自由涉水穿越（`groundH` 河床比水面低 6）；大世界边缘改为硬空气墙：`|cam.x-pathX(cam.z)|>BOUND` 直接夹紧到 ±BOUND，撞墙提示“已经到世界边缘了…”，贴墙滑动不重复计步；③ README 增加“自由涉水”说明。
 - v1.4.0：修复湖岸水面与草地互相锯齿遮挡——① `groundH` 的河/湖盆由宽高斯下凹改为与 `riverSurf` 精确对齐的 V 形剖面（中心深 6、±riverHalf 水边齐水面、岸外 0.38 坡抬升并渐隐接回丘陵，靠路一侧在路缘前收住；`hillsH()` 抽为基础丘陵函数，`riverSurf=hillsH(riverX,z)-4`，湖水位不变）；② WebGL 深度预写不再写水下河床/湖底，只写两岸外侧坡地（`BANK_OFF=[0,2.5,6,12,22,38,60,90,125,160]` 两列带），避免水面与水下地形深度插值打架；③ 水面宽度 `WATER_EDGE=.985` 略收 1.5%（GL、2D 回退、俯视统一），水边留极窄土岸；④ 清理 RIVER_F 旧采样。

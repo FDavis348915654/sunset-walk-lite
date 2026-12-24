@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.4.2</div>
+<div id="ver">v1.4.3</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.4.2</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.4.3</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.4.2";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.4.3";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -307,7 +307,9 @@ function groundH(x,z){
   const cx=creekX(z),ad=Math.abs(x-cx);
   if(ad<300){
     const gap=pathX(z)-cx;
-    const reach=x>=cx?Math.max(64,Math.min(300,gap-26)):300;
+    // 靠路一侧必须收在路面左缘（pathX-HALF-2）之前：之前用 gap-26 会伸进路面 ~30 单位，
+    // 路左半被拉低且河岸深度网格与路面交错，出现绿色楔形盖住路面。
+    const reach=x>=cx?Math.max(64,Math.min(300,gap-HALF-2)):300;
     if(ad<reach){
       const surf=creekSurf(z),t=ad/CREEK_HALF;
       const v=t<1?surf-6*(1-t*t):surf+(ad-CREEK_HALF)*.38;   // 河床（中心深6，水边齐水面）→ 岸坡
@@ -2402,7 +2404,7 @@ function drawObjectsGL(sky){
     const ckLeft=z=>CREEK_BANK_OFF.map(o=>creekX(z)-CREEK_HALF-o).reverse();
     const ckRight=z=>{
       const cx=creekX(z),gap=pathX(z)-cx;
-      const reach=Math.max(64,Math.min(300,gap-26)),ext=Math.max(0,reach-CREEK_HALF);
+      const reach=Math.max(64,Math.min(300,gap-HALF-2)),ext=Math.max(0,reach-CREEK_HALF);
       return CREEK_BANK_OFF.map(o=>cx+CREEK_HALF+Math.min(o,ext));
     };
     strip(ckLeft);
