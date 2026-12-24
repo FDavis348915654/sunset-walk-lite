@@ -13,11 +13,9 @@
     color:#3b3128;user-select:none;-webkit-user-select:none;touch-action:none;overscroll-behavior:none}
   #game{display:block;width:100%;height:100%;touch-action:none}
   #gl{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:1}
-  #vig{position:fixed;inset:0;pointer-events:none;z-index:2;
-    background:radial-gradient(ellipse at 50% 46%,rgba(30,22,40,0) 42%,rgba(30,22,40,.25) 100%)}
   .ui{position:fixed;z-index:5;pointer-events:none}
   button{font-family:inherit;cursor:pointer;border:none;outline:none}
-  .glass{background:rgba(255,250,240,.7);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  .glass{background:rgba(255,250,240,.88);
     box-shadow:0 6px 22px rgba(90,55,30,.16);border:1px solid rgba(255,255,255,.6)}
 
   #hud{top:calc(12px + env(safe-area-inset-top));left:calc(12px + env(safe-area-inset-left));
@@ -36,7 +34,7 @@
   #caption{left:50%;transform:translateX(-50%);bottom:calc(28px + env(safe-area-inset-bottom));
     max-width:min(82vw,560px);padding:10px 20px;border-radius:22px;font-size:14px;letter-spacing:.4px;
     text-align:center;opacity:0;transition:opacity .8s;line-height:1.55;
-    background:rgba(30,28,40,.42);color:#fff8ee;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+    background:rgba(30,28,40,.74);color:#fff8ee}
   #caption.show{opacity:1}
   #hint{left:50%;transform:translateX(-50%) translateY(8px);bottom:calc(92px + env(safe-area-inset-bottom));
     padding:9px 18px;border-radius:20px;font-size:13px;background:rgba(40,32,26,.78);color:#fff;
@@ -179,8 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="vig"></div>
-<div id="ver">v1.4.0</div>
+<div id="ver">v1.4.2</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -221,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.4.0</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.4.2</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -242,9 +239,9 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.4.0";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.4.2";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
-let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,focal=800,horizon=0,topSc=.8;
+let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
   cv.width=Math.round(vw*dpr);cv.height=Math.round(vh*dpr);
   cv.style.width=vw+"px";cv.style.height=vh+"px";ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -258,7 +255,7 @@ function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,
   if(GL.ok){glc.width=cv.width;glc.height=cv.height;GL.gl.viewport(0,0,glc.width,glc.height);}}
 addEventListener("resize",resize);
 const TOUCH=matchMedia("(pointer:coarse)").matches||"ontouchstart" in window;
-if(TOUCH){document.body.classList.add("touch");dprCap=1.5;}
+if(TOUCH){document.body.classList.add("touch");dprCap=1.5;dprMax=1.5;}
 const clamp=(v,a,b)=>v<a?a:v>b?b:v,lerp=(a,b,t)=>a+(b-a)*t;
 const TAU=Math.PI*2;
 function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
@@ -805,9 +802,13 @@ function doInteract(){
   sitBench=nearBench;sitting=true;sitState="down";sitT=0;eyeTarget=42;sitAuto=true;
   say(BENCH_LINES[Math.floor(Math.random()*BENCH_LINES.length)],5.5);sfxRest();
 }
+let snapReq=false;
 function snap(){
   if(!started)return;
   audioInit();if(AC&&!muted){noise(.05,.09,2600);tone(1200,.05,"square",.025,0,.06);}
+  snapReq=true;   // 下一帧绘制完成后立即抓取，避免 preserveDrawingBuffer:false 时 WebGL 缓冲已清空
+}
+function snapNow(){
   const pad=Math.round(16*dpr),foot=Math.round(54*dpr);
   const c=document.createElement("canvas");c.width=cv.width+pad*2;c.height=cv.height+pad*2+foot;
   const g=c.getContext("2d");
@@ -929,19 +930,16 @@ function update(dt){
   const moving=spd>.08;
   if(moving){
     const nx=cam.x+vx*sp*spd*dt,nz=cam.z+vz*sp*spd*dt;
-    if(inWater(nx,nz,1)){              // 水边止步
-      tapTarget=null;
-      if(anim-edgeWarnT>10){edgeWarnT=anim;say("前面是水，不能再过去了。",3);}
-    }else{
-      cam.x=nx;cam.z=nz;
-      const off=cam.x-pathX(cam.z);
-      if(Math.abs(off)>BOUND){
-        cam.x-=(off-BOUND*Math.sign(off))*Math.min(1,dt*10);
-        if(anim-edgeWarnT>12){edgeWarnT=anim;say("已经走出很远了，回到有路的地方吧。",3.5);}
-      }
-      const d=spd*sp*dt;
-      distTotal+=d/SCALE;steps+=d/(.78*SCALE);
-      bobPhase+=d*.11;
+    // 水不再挡路：小溪、湖泊都可以自由涉水穿过；只有大世界最外缘（离路中心 ±BOUND）的空气墙挡住去路
+    const pz=pathX(nz),off=nx-pz;
+    let hx=nx,hitWall=false;
+    if(Math.abs(off)>BOUND){hx=pz+Math.sign(off)*BOUND;hitWall=true;}
+    const dx=hx-cam.x,dz=nz-cam.z,moved=Math.hypot(dx,dz);
+    cam.x=hx;cam.z=nz;
+    if(hitWall&&anim-edgeWarnT>8){edgeWarnT=anim;say("已经到世界边缘了，再往外走会被空气墙挡住。",3.5);}
+    if(moved>1e-3){
+      distTotal+=moved/SCALE;steps+=moved/(.78*SCALE);
+      bobPhase+=moved*.11;
       if(anim-lastStep>.42){lastStep=anim;sfxStep();}
       if(Math.random()<.002)save();
     }
@@ -1080,20 +1078,28 @@ function drawMountains(sky){
   ridge(rgb(mix(shade([58,74,86],sky.amb),sky.hor,.42),.98),vh*.055,vh*.035,.0085,4.4);
 }
 const SIL_N=64;let sil=null;
+let silRel=null,silK={x:1e9,z:1e9,yaw:1e9,eye:1e9,f:0,vw:0};
 function computeSil(){
   if(!sil)sil=new Float32Array(SIL_N+1);
+  if(!silRel)silRel=new Float32Array(SIL_N+1);
   const eyeY=camGroundY+eyeH;
-  for(let i=0;i<=SIL_N;i++){
-    const th=Math.atan((vw*i/SIL_N-vw/2)/focal),cth=Math.cos(th);
-    const az=cam.yaw+th,sxa=Math.sin(az),cza=Math.cos(az);
-    let best=1e9,t=5;
-    while(t<2700){
-      const y=horizon+(eyeY-groundH(cam.x+sxa*t,cam.z+cza*t))*focal/(t*cth);
-      if(y<best)best=y;
-      t*=1.2;
+  const need=Math.abs(cam.x-silK.x)+Math.abs(cam.z-silK.z)+Math.abs(cam.yaw-silK.yaw)*(vw*.5)>2.2
+    ||Math.abs(eyeY-silK.eye)>.6||focal!==silK.f||vw!==silK.vw;
+  if(need){
+    silK={x:cam.x,z:cam.z,yaw:cam.yaw,eye:eyeY,f:focal,vw};
+    for(let i=0;i<=SIL_N;i++){
+      const th=Math.atan((vw*i/SIL_N-vw/2)/focal),cth=Math.cos(th);
+      const az=cam.yaw+th,sxa=Math.sin(az),cza=Math.cos(az);
+      let best=1e9,t=5;
+      while(t<2700){
+        const ry=(eyeY-groundH(cam.x+sxa*t,cam.z+cza*t))*focal/(t*cth);
+        if(ry<best)best=ry;
+        t*=1.2;
+      }
+      silRel[i]=best;
     }
-    sil[i]=best;
   }
+  for(let i=0;i<=SIL_N;i++)sil[i]=horizon+silRel[i];
 }
 function terrainOcc(x,z,coarse){
   // 视线遮挡的软判定：返回 0~1 的可见度。0=完全被前方山坡挡住，1=完全可见；
@@ -1783,14 +1789,32 @@ function drawTop(){
       ctx.beginPath();ctx.ellipse(wxp,zz,2.2,2.2*EO,0,0,TAU);ctx.fill();
     }
   }
-  // 物体：按 z 从远到近排序（画家算法），近处遮远处
+  // 物体：小草/野花/树影/树干数量极多，按颜色合并进 Path2D 一次填充（把上千次 Canvas 绘制调用压到十几次）；
+  // 其余物体仍按 z 从远到近排序（画家算法），近处遮远处
   const list=[];
+  const pTuft=new Path2D(),pFl=[new Path2D(),new Path2D(),new Path2D()],pTreeSh=new Path2D(),pTreeTr=new Path2D();
+  let hasTreeSh=false,hasTreeTr=false;
   for(let tz=tz0;tz<=tz1;tz++)for(let tx=tx0;tx<=tx1;tx++)for(const o of getChunk2(tx,tz).objs){
     if(o.x<x0||o.x>x1||o.z<z0||o.z>z1)continue;
-    if(o.t==="tuft"&&Math.abs(o.x-pathX(o.z))<HALF+6)continue;
-    if(o.t==="pick"&&picked.has(o.id))continue;
-    list.push(o);
+    if(o.t==="tuft"){
+      if(Math.abs(o.x-pathX(o.z))<HALF+6)continue;
+      const s=o.s||1;pTuft.moveTo(o.x+5*s,o.z);pTuft.ellipse(o.x,o.z,5*s,5*s,0,0,TAU);
+    }else if(o.t==="flower"){
+      pFl[o.c].moveTo(o.x+5.8,o.z);pFl[o.c].ellipse(o.x,o.z,5.8,5.8,0,0,TAU);
+    }else{
+      if(o.t==="pick"&&picked.has(o.id))continue;
+      if(o.t==="tree"){
+        const r=o.r*.86,th=o.h*.52;
+        pTreeSh.moveTo(o.x+r*.14+r*.92,o.z+r*.16);pTreeSh.ellipse(o.x+r*.14,o.z+r*.16,r*.92,r*.9,0,0,TAU);hasTreeSh=true;
+        pTreeTr.rect(o.x-Math.max(3,r*.09),o.z,Math.max(6,r*.18),th*EO);hasTreeTr=true;
+      }
+      list.push(o);
+    }
   }
+  ctx.fillStyle=rgb(shade([96,148,84],amb));ctx.fill(pTuft);
+  for(let i=0;i<3;i++){ctx.fillStyle=["#f6d76b","#f2a9bd","#e9ecf7"][i];ctx.fill(pFl[i]);}
+  if(hasTreeSh){ctx.fillStyle="rgba(16,34,22,"+(.17*(1-night*.6)).toFixed(3)+")";ctx.fill(pTreeSh);}
+  if(hasTreeTr){ctx.fillStyle=rgb(shade([116,86,58],amb));ctx.fill(pTreeTr);}
   // 人物也参与 z 排序：站在树后就会被树挡住
   list.push({t:"me",x:cam.x,z:cam.z});
   for(const pr of net.peers.values())list.push({t:"peer",x:pr.x,z:pr.z,n:pr.n,pr});
@@ -1800,17 +1824,10 @@ function drawTop(){
   const qBody=rgb(mix([127,166,216],[178,204,242],night*.6));
   for(const o of list){
     const t=o.t;
-    if(t==="tuft"){
-      const s=o.s||1;ell(o.x,o.z,5*s,5*s,rgb(shade([96,148,84],amb)));
-    }else if(t==="flower"){
-      ell(o.x,o.z,5.8,5.8,["#f6d76b","#f2a9bd","#e9ecf7"][o.c]);
-    }else if(t==="tree"){
+    if(t==="tree"){
       const r=o.r*.86,th=o.h*.52,tz=o.z+th*EO;
       const clear=Math.hypot(o.x-cam.x,o.z-cam.z)<o.r*1.25;   // 树冠盖住自己时半透明，人不会被完全埋住
       if(clear)ctx.globalAlpha=.4;
-      ell(o.x+r*.14,o.z+r*.16,r*.92,r*.9,"rgba(16,34,22,"+(.17*(1-night*.6)).toFixed(3)+")");
-      ctx.fillStyle=rgb(shade([116,86,58],amb));
-      ctx.fillRect(o.x-Math.max(3,r*.09),o.z,Math.max(6,r*.18),th*EO);
       ellc(o.x,tz,r*.96,rgb(shade([68,118,66],amb)));
       ellc(o.x-r*.24,tz-r*.2*EO,r*.6,rgb(shade([94,146,86],amb)));
       if(clear)ctx.globalAlpha=1;
@@ -1936,7 +1953,7 @@ const glc=$("gl");
 const GL={ok:false,gl:null,prog:null,loc:null,buf:null,SPR:null,cap:600000,raw:null,verts:null,stats:{}};
 function glInit(){
   let g=null;
-  try{g=glc.getContext("webgl",{alpha:true,antialias:true,depth:true,premultipliedAlpha:true,preserveDrawingBuffer:true});}catch(e){}
+  try{g=glc.getContext("webgl",{alpha:true,antialias:false,depth:true,premultipliedAlpha:true,preserveDrawingBuffer:false,powerPreference:"high-performance"});}catch(e){}
   if(!g){glc.style.display="none";return;}
   try{
     const vs=[
@@ -2351,7 +2368,6 @@ function drawObjectsGL(sky){
   // 横断面在河道附近加密（否则粗三角面会跨过河槽，把水面切成一块块色块）。
   {
     if(!GL.DSEGS){const a=[];let d=0;while(d<1650){const st=d<160?30:d<500?80:d<1000?160:240;a.push([d,Math.min(1650,d+st)]);d+=st;}GL.DSEGS=a;}
-    const CREEK_OFF=[-300,-230,-170,-120,-85,-60,-42,-30,-22,-15,-9,-4,0,4,9,15,22,30,42,60,85,120,170,230,300];
     const strip=(colsFn)=>{
       for(const [d0,d1] of GL.DSEGS)for(const sgn of [1,-1]){
         const zA=cam.z+sgn*d0,zB=cam.z+sgn*d1,zLo=Math.min(zA,zB),zHi=Math.max(zA,zB);
@@ -2368,12 +2384,8 @@ function drawObjectsGL(sky){
         }
       }
     };
-    const creekCols=z=>{
-      const c=creekX(z),l=c-300,r=c+Math.max(72,Math.min(300,pathX(z)-c-HALF-2));
-      return CREEK_OFF.map(o=>Math.min(r,Math.max(l,c+o)));
-    };
-    // 河岸深度：只预写水面以外的两岸坡地（从岸线向外），不写水下的河床。
-    // 水下河床低于水面，若也写进 z-buffer，在浅岸处会与水面深度插值打架、把水面咬成锯齿条。
+    // 河岸/溪岸深度：只预写水面以外的两岸坡地（从岸线向外），不写水下的河床。
+    // 水下河床低于水面，若也写进 z-buffer，在浅岸/近景处会与水面深度插值打架，把水面咬成锯齿块。
     const BANK_OFF=[0,2.5,6,12,22,38,60,90,125,160];
     const bankCols=(side)=>z=>{
       const rx=riverX(z),rw=riverHalf(z);
@@ -2385,7 +2397,16 @@ function drawObjectsGL(sky){
       }
       return BANK_OFF.map(o=>rx+rw+o);
     };
-    strip(creekCols);
+    // 小溪两岸坡地：与 groundH 的 V 形河谷对齐，岸线 ±CREEK_HALF 起向外采样；右岸在路缘前收住
+    const CREEK_BANK_OFF=[0,1.5,4,8,15,26,42,64,95,135,185,245,285];
+    const ckLeft=z=>CREEK_BANK_OFF.map(o=>creekX(z)-CREEK_HALF-o).reverse();
+    const ckRight=z=>{
+      const cx=creekX(z),gap=pathX(z)-cx;
+      const reach=Math.max(64,Math.min(300,gap-26)),ext=Math.max(0,reach-CREEK_HALF);
+      return CREEK_BANK_OFF.map(o=>cx+CREEK_HALF+Math.min(o,ext));
+    };
+    strip(ckLeft);
+    strip(ckRight);
     strip(bankCols(-1));
     strip(bankCols(1));
   }
@@ -2602,8 +2623,14 @@ function drawObjectsGL(sky){
   GL.stats={road:road.length,solid:solid.length,sprites:sprites.length,adds:adds.length,names:lbls.length,water:waterQ,depth:depthOnly.length};
 }
 function draw(){
-  if(topView){glClearOnly();drawTop();return;}
-  ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,vw,vh);
+  if(topView){
+    if(GL.ok&&glc.style.display!=="none")glc.style.display="none";   // 俯视是纯 2D 画面，隐藏 WebGL 层省一次全屏合成
+    drawTop();
+    if(snapReq){snapReq=false;snapNow();}
+    return;
+  }
+  if(GL.ok&&glc.style.display==="none")glc.style.display="";
+  ctx.setTransform(dpr,0,0,dpr,0,0);
   const sky=curSky;
   camGroundY=groundH(cam.x,cam.z);
   computeSil();
@@ -2616,14 +2643,25 @@ function draw(){
   ctx.restore();
   if(GL.ok){drawParticles(sky);drawObjectsGL(sky);}
   else{drawObjects(sky);drawParticles(sky);drawEmotes2D();}
+  if(snapReq){snapReq=false;snapNow();}
 }
 
 /* ================= 主循环 ================= */
-let last=performance.now(),ftAvg=16;
+let last=performance.now(),ftAvg=16,lastAdapt=0,fastN=0;
+const DP_MIN=.65;
+document.addEventListener("visibilitychange",()=>{last=performance.now();ftAvg=16;fastN=0;});
 function loop(now){
   const dtMs=Math.min(80,now-last),dt=Math.min(.05,dtMs/1000);last=now;
-  ftAvg=ftAvg*.94+dtMs*.06;
-  if(started&&ftAvg>30&&dprCap>1){dprCap=Math.max(1,dprCap-.25);resize();ftAvg=18;}
+  ftAvg=ftAvg*.9+dtMs*.1;
+  // 动态分辨率：以 60fps 为目标；帧时长偏高（<~52fps）就逐档降 dprCap，连续两次有富余（>~76fps）再慢慢升回。
+  if(started&&now-lastAdapt>1000){
+    lastAdapt=now;
+    if(ftAvg>19.2&&dprCap>DP_MIN){
+      dprCap=Math.max(DP_MIN,dprCap-(dprCap>1?.2:.1));resize();ftAvg=15.5;fastN=0;
+    }else if(ftAvg<13.2&&dprCap<dprMax){
+      if(++fastN>=2){dprCap=Math.min(dprMax,dprCap+.08);resize();ftAvg=15.5;fastN=0;}
+    }else fastN=0;
+  }
   try{if(started)update(dt);draw();}catch(e){console.error(e);}
   requestAnimationFrame(loop);}
 window.__gl=()=>GL.ok?Object.assign({ok:true,errs:GL.errs||[],keys:GL.SPR?Object.keys(GL.SPR):[]},GL.stats):{ok:false,errs:GL.errs||[]};
