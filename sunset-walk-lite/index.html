@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.4.3</div>
+<div id="ver">v1.4.5</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.4.3</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.4.5</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.4.3";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.4.5";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -664,7 +664,7 @@ function drawViewBtn(){$("viewBtn").innerHTML="视角<small>"+(topView?"俯视":
   $("viewBtn").classList.toggle("on",topView);}
 function toggleView(){
   if(!started)return;
-  topView=!topView;tapTarget=null;topPan.x=0;topPan.z=0;cam.pitch=0;drawViewBtn();
+  topView=!topView;topPan.x=0;topPan.z=0;cam.pitch=0;drawViewBtn();   // 保留 tapTarget/autoWalk：切视角不打断走路
   say(topView?"俯视角：点地面就朝那里走；WASD / 摇杆也能走，拖画面平移看周围。":"回到第一人称，继续走。",3.6);
 }
 $("viewBtn").addEventListener("click",e=>{e.preventDefault();toggleView();});
@@ -921,11 +921,20 @@ function update(dt){
     mv=clamp(mv,-1,1);strafe=clamp(strafe,-1,1);
     const il=Math.hypot(mv,strafe);
     if(il>.08){
+      tapTarget=null;   // 手动输入优先，取消俯视点选的目的地
       if(autoWalk){vx=autoDirX;vz=autoDirZ;spd=1;}
       else{
         const hx=Math.sin(cam.yaw),hz=Math.cos(cam.yaw),rx=Math.cos(cam.yaw),rz=-Math.sin(cam.yaw);
         const k=Math.min(1,il)/il;
         vx=(hx*mv+rx*strafe)*k;vz=(hz*mv+rz*strafe)*k;spd=Math.min(1,il);
+      }
+    }else if(!sitting&&tapTarget){   // 俯视点的目的地：切到第一人称后继续走过去（朝向也转过去），到达或手动输入才停
+      const tx=tapTarget.x-cam.x,tz=tapTarget.z-cam.z,td=Math.hypot(tx,tz);
+      if(td<8)tapTarget=null;
+      else{
+        vx=tx/td;vz=tz/td;spd=1;
+        let d=Math.atan2(vx,vz)-cam.yaw;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;
+        cam.yaw+=clamp(d,-4*dt,4*dt);
       }
     }
   }
@@ -1237,10 +1246,10 @@ function drawObjects(sky){
   }
   // 联机：其他散步者
   for(const pr of net.peers.values()){
-    const p=proj(pr.x,pr.z);if(!p||p.f>1600)continue;
+    const p=proj(pr.x,pr.z,8);if(!p||p.f>1600)continue;
     if(p.x<-120||p.x>vw+120)continue;
     const fade=1-clamp((p.f-900)/600,0,1);
-    list.push({o:{t:"peer",n:pr.n,pr},p,al:clamp((p.f-60)/90,0,1)*fade});
+    list.push({o:{t:"peer",n:pr.n,pr},p,al:clamp((p.f-16)/55,0,1)*fade});
   }
   // 蝴蝶：每只按自己的深度加入排序（被前面的树/灌木/长椅挡住，飞到前面时盖住它们）
   if(night<.6){
@@ -1484,15 +1493,23 @@ function drawPeer(o,p,s,amb,pose){
   if(s>1.05&&o.n){
     ctx.font="600 "+Math.min(15,Math.max(10,9*Math.min(2,s)))+"px -apple-system,'PingFang SC',sans-serif";
     ctx.textAlign="center";ctx.textBaseline="alphabetic";
-    ctx.lineWidth=3;ctx.strokeStyle="rgba(30,25,20,.55)";ctx.strokeText(o.n,x,y-63*s);
-    ctx.fillStyle="rgba(255,250,240,.95)";ctx.fillText(o.n,x,y-63*s);
+    const tx=clamp(x,44,vw-44),ty=clamp(y-63*s,64,vh-10);
+    ctx.lineWidth=3;ctx.strokeStyle="rgba(30,25,20,.55)";ctx.strokeText(o.n,tx,ty);
+    ctx.fillStyle="rgba(255,250,240,.95)";ctx.fillText(o.n,tx,ty);
   }
+}
+function emoteRise(age){
+  // 气泡上飘：慢、短，easeOut 到约 15px 就停住（不再一路飞出头顶），方便近距离也能看清
+  const k=Math.min(1,Math.max(0,age)/2.8);
+  return 15*(1-(1-k)*(1-k));
 }
 function drawEmoteBubble2D(e,cx,cy,size,age){
   const pop=age<.18?age/.18*1.15:(age<.32?1.15-(age-.18)/.14*.15:1);
   const al=Math.min(1,age/.08)*clamp((2.8-age)/.5,0,1);
   if(al<=.02)return;
-  const s=size*pop,x=cx,y=cy-age*20;
+  const s=size*pop;
+  // 屏幕内兜底 + 短距离上飘：两个玩家贴近时气泡也不会飞出画面顶部
+  const x=clamp(cx,s*.5+6,vw-s*.5-6),y=clamp(cy-emoteRise(age),s*.5+6,vh-s*.5-6);
   ctx.save();ctx.globalAlpha=al;ctx.lineJoin="round";
   ctx.fillStyle="rgba(255,250,240,.96)";ctx.strokeStyle="rgba(150,96,62,.55)";ctx.lineWidth=2.5;
   ctx.beginPath();ctx.roundRect(x-s*.5,y-s*.5,s,s,s*.26);ctx.fill();ctx.stroke();
@@ -1509,10 +1526,10 @@ function drawEmotes2D(){
     if(!pr.emote)continue;
     const age=(now-pr.emote.t0)/1000;
     if(age>2.8){pr.emote=null;continue;}
-    const p=proj(pr.x,pr.z);if(!p||p.f>1600)continue;
+    const p=proj(pr.x,pr.z,8);if(!p||p.f>1600)continue;
     if(p.x<-60||p.x>vw+60)continue;
-    const al=clamp((p.f-60)/90,0,1);if(al<=.05)continue;
-    drawEmoteBubble2D(pr.emote.e,p.x,p.y-96*p.s-20*p.s,44*Math.min(1.25,p.s),age);
+    const al=clamp((p.f-8)/10,0,1);if(al<=.05)continue;
+    drawEmoteBubble2D(pr.emote.e,p.x,p.y-96*p.s,Math.min(55,44*Math.min(1.25,p.s)),age);
   }
   if(myEmote){
     const age=(now-myEmote.t0)/1000;
@@ -2470,13 +2487,14 @@ function drawObjectsGL(sky){
     }
   }
   for(const pr of net.peers.values()){
-    const p=proj(pr.x,pr.z);if(!p||p.f>1600)continue;
+    const p=proj(pr.x,pr.z,8);if(!p||p.f>1600)continue;
     if(p.x<-120||p.x>vw+120)continue;
     const fade=1-clamp((p.f-900)/600,0,1);
-    const al=clamp((p.f-60)/90,0,1)*fade;if(al<=.02)continue;
+    const al=clamp((p.f-16)/55,0,1)*fade;
+    const nl=clamp((p.f-8)/10,0,1)*fade;   // 名字/表情的 alpha 独立：两人贴近、人物本体淡出时仍显示名字与表情气泡
     const fogT=clamp((p.f-300)/1300,0,.72);
-    sprite(SPR.peer[peerFrame(pr)],p,40,92,80,100,p.s,p.s,al,fogT,al<.97?1:0);
-    names.push({n:pr.n,p,al,pr});
+    if(al>.02)sprite(SPR.peer[peerFrame(pr)],p,40,92,80,100,p.s,p.s,al,fogT,al<.97?1:0);
+    if(nl>.02)names.push({n:pr.n,p,al:nl,pr});
   }
   if(night<.6){
     const i0=Math.floor((cam.z-80)/120),i1=Math.floor((cam.z+900)/120);
@@ -2549,8 +2567,10 @@ function drawObjectsGL(sky){
   };
   for(const nm of names){
     const p=nm.p,lb=glLabel(nm.n);
-    const F=Math.min(16,Math.max(11,10*Math.min(2,p.s))),sc=F/28;
-    addOverlay(lb.tex,p.x,p.y-80*p.s,lb.w*sc,lb.h*sc,nm.al,p.f);
+    const F=Math.min(16,Math.max(11,10*Math.min(2,p.s))),sc=F/28,w=lb.w*sc,h=lb.h*sc;
+    const cx=clamp(p.x,w*.5+6,vw-w*.5-6);
+    const cy=clamp(p.y-80*p.s,h*.5+56+62,vh-h*.5-6);   // clamp：贴近时名字牌不飞出屏幕 / 不被 HUD 压住，且给上方表情气泡留 62px
+    addOverlay(lb.tex,cx,cy,w,h,nm.al,p.f);
   }
   // 表情气泡：跟着玩家头顶，弹出→上飘→淡出（聊天表情由客户端广播，2.8 秒后消失）
   const nowMs=performance.now();
@@ -2561,8 +2581,11 @@ function drawObjectsGL(sky){
     const tx=glEmoteTex(em.e);
     const pop=age<.18?age/.18*1.15:(age<.32?1.15-(age-.18)/.14*.15:1);
     const al=Math.min(1,age/.08)*clamp((2.8-age)/.5,0,1);
-    const sz=46*nm.p.s*pop;
-    addOverlay(tx.tex,nm.p.x,nm.p.y-96*nm.p.s-sz*.5-age*20*nm.p.s,sz,sz,al,nm.p.f);
+    const sz=Math.min(58,46*nm.p.s*pop);
+    // 短距离慢飘 + 屏幕内兜底：两人贴近时 p.s 很大，原来的头顶偏移和上飘会把气泡顶出屏幕
+    const cx=clamp(nm.p.x,sz*.5+6,vw-sz*.5-6);
+    const cy=clamp(nm.p.y-96*nm.p.s-sz*.5-emoteRise(age),sz*.5+56,vh-sz*.5-6);
+    addOverlay(tx.tex,cx,cy,sz,sz,al,nm.p.f);
   }
   if(myEmote){
     const age=(nowMs-myEmote.t0)/1000;
@@ -2572,7 +2595,7 @@ function drawObjectsGL(sky){
       const pop=age<.18?age/.18*1.15:(age<.32?1.15-(age-.18)/.14*.15:1);
       const al=Math.min(1,age/.08)*clamp((2.8-age)/.5,0,1);
       const sz=64*pop;
-      addOverlay(tx.tex,vw*.5,vh*.76-age*44,sz,sz,al,20);
+      addOverlay(tx.tex,vw*.5,vh*.76-emoteRise(age)*1.4,sz,sz,al,20);
     }
   }
   if(!fi)return;
