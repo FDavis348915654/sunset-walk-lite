@@ -6,7 +6,7 @@
 ## 0. 一句话现状
 
 《走到日落》第一人称散步模拟器：单文件前端（`sunset-walk-lite/index.html`，约 13 万字符）+ 零依赖 Node 联机服务（`sunset-walk-lite/server.js`）。
-当前版本 **v1.3.9**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
+当前版本 **v1.4.0**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
 
 **用户约定（必须遵守）**
 - 每次改动都要：**递增版本号**（`#ver` 文本 + `const VER` + 出发界面 `#veilVer` 同步改，每次 +0.0.1），并直接发布线上。
@@ -153,6 +153,7 @@
 - v1.3.0：新增地形/路面深度预写（depthOnly）+ 顶点着色器透视正确深度（`w=a_depth`）+ `computeSil` 加密到 64列/1.2。
 - v1.3.1：溪谷深度网格横断面从 9 列加密为 25 列（河槽附近 4~9 单位），修水面被矩形色块遮挡。
 - v1.3.2：横屏/桌面 FOV 优化（原来 `1.6-.22*ar` 越宽越窄；现在横屏按纵向 ≥63° 反推，16:9 约 95°、手机横屏约 106°，竖屏不变）。
+- v1.4.0：修复湖岸水面与草地互相锯齿遮挡——① `groundH` 的河/湖盆由宽高斯下凹改为与 `riverSurf` 精确对齐的 V 形剖面（中心深 6、±riverHalf 水边齐水面、岸外 0.38 坡抬升并渐隐接回丘陵，靠路一侧在路缘前收住；`hillsH()` 抽为基础丘陵函数，`riverSurf=hillsH(riverX,z)-4`，湖水位不变）；② WebGL 深度预写不再写水下河床/湖底，只写两岸外侧坡地（`BANK_OFF=[0,2.5,6,12,22,38,60,90,125,160]` 两列带），避免水面与水下地形深度插值打架；③ 水面宽度 `WATER_EDGE=.985` 略收 1.5%（GL、2D 回退、俯视统一），水边留极窄土岸；④ 清理 RIVER_F 旧采样。
 - v1.3.9：① 修复“地平线橙黄色色块”：`drawSky()` 原来只 `fillRect(0,0,vw,horizon+12)`，当 `terrainClipPath()` 地形轮廓在远处低于 horizon+12 时会留出透明缝，透出 `body` 的 `#e8a97c` 底色；现天空渐变铺满整张画布（地平线以下延续 sky.hor），`body` 兜底底色改 `#1b2138`；② 新增 `lampLevel(clock)` 路灯亮灯强度：入夜（.78 起）渐亮、深夜全亮、清晨（.02 起）熄灯，替换 2D/GL/俯视光晕里的 `night`，避免天亮后地平线残留暖黄光晕。
 - v1.3.8：① 天空层顺序改为 `drawSky→drawSun→drawClouds→drawMountains→drawBirds`，云改在太阳之后绘制，日落时云会从太阳前方半透明掠过并遮住太阳/光晕（原来云在太阳后面被太阳压住）；② 俯视夜灯光晕中心从灯杆顶 `(o.x, o.z+172*EO)` 移到伸向路面的灯头 `(o.x-o.side*22, o.z+172*EO)`，与俯视横臂灯头对齐。
 - v1.3.7：修复路灯朝路（原来 `drawLamp` 灯臂按 `+o.side*26` 画成朝路外，实际路灯在 `pathX±105`、路面在 `-side` 方向）——灯臂改为朝路中心 `-o.side`；Sprite `lampL/lampR` 烘焙语义对应新方向，GL 与 2D 回退均按相机 `cs` 符号镜像（`dir=-o.side*(cs<0?-1:1)`），夜灯光晕同步挪到灯头实际位置 `p.x+dir*26*s`；俯视路灯新增朝路横臂与灯头。
