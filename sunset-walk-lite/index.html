@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.4.5</div>
+<div id="ver">v1.5.1</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.4.5</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.1</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.4.5";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.5.1";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -487,6 +487,11 @@ const SIT_DUR=.52;
 let steps=0,distTotal=0,found={},nearBench=null,nearPick=null;
 let started=false,lastStep=0,captionT=0,toastT=0,lineTimer=7,lineIdx=0,hudT=0;
 let autoWalk=false,edgeWarnT=0,autoDirX=0,autoDirZ=1,viewLookT=0,topView=false;
+// 设置记忆：声音开关 / 时间暂停 / 视角偏好，刷新或重新打开后保留
+let settings={muted:false,paused:false,topView:false};
+try{const st=JSON.parse(localStorage.getItem("sunset_set")||"{}")||{};settings={muted:!!st.muted,paused:!!st.paused,topView:!!st.topView};}catch(e){}
+topView=settings.topView;
+function saveSettings(){settings.muted=muted;settings.paused=paused;settings.topView=topView;try{localStorage.setItem("sunset_set",JSON.stringify(settings));}catch(e){}}
 let curSky=skyAt(clock);
 try{const s=JSON.parse(localStorage.getItem("sunset_stat")||"{}");distTotal=s.dist||0;steps=s.steps||0;}catch(e){}
 try{found=JSON.parse(localStorage.getItem("sunset_find")||"{}")||{};}catch(e){found={}}
@@ -513,10 +518,16 @@ function say(s,dur=5){$("caption").textContent=s;$("caption").classList.add("sho
 function toast(s){$("toast").innerHTML=s;$("toast").classList.add("show");toastT=3.4;}
 
 /* ================= 声音 ================= */
-let AC=null,master=null,windG=null,muted=false,lastCricket=0,noteCount=0,musicT=.35,musicStep=0,musicRoot=0;
+let AC=null,master=null,windG=null,muted=settings.muted,lastCricket=0,noteCount=0,musicT=.35,musicStep=0,musicRoot=0;
+paused=settings.paused;
+function syncSettingsUI(){
+  const ps=$("bPause"),sb=$("bSound");
+  if(ps){ps.textContent=paused?"▶":"⏸";ps.classList.toggle("on",paused);}
+  if(sb){sb.textContent=muted?"♪̸":"♪";sb.classList.toggle("on",!muted);}
+}
 function audioInit(){if(AC)return;try{
   AC=new (window.AudioContext||window.webkitAudioContext)();
-  master=AC.createGain();master.gain.value=.62;master.connect(AC.destination);
+  master=AC.createGain();master.gain.value=muted?0:.62;master.connect(AC.destination);
   const len=AC.sampleRate*2,b=AC.createBuffer(1,len,AC.sampleRate),d=b.getChannelData(0);
   for(let i=0;i<len;i++)d[i]=Math.random()*2-1;
   const s=AC.createBufferSource();s.buffer=b;s.loop=true;
@@ -641,9 +652,16 @@ function topTap(sx,sy){
 
 $("act").addEventListener("pointerdown",e=>{e.preventDefault();doInteract();});
 $("bStart").addEventListener("click",()=>{started=true;audioInit();if(AC&&AC.state==="suspended")AC.resume();if(master)master.gain.value=muted?0:.62;
+  // 出生点小范围随机（沿路 0~160、横向 ±30）：同房间多人同时进来不会叠在同一个位置互相看不见
+  {
+    const z0=16+Math.random()*144,off=(Math.random()*2-1)*30;
+    cam.z=z0;cam.x=pathX(z0)+off;cam.pitch=0;
+    cam.yaw=Math.atan2(pathX(z0+140)-pathX(z0),140);
+    camGroundY=groundH(cam.x,cam.z);bobPhase=0;bobY=0;eyeH=62;eyeTarget=62;
+  }
   $("veil").classList.add("hide");say("路在脚下，太阳在前面。",5);setTimeout(()=>{$("veil").style.display="none";},900);});
 
-function togglePause(){paused=!paused;$("bPause").textContent=paused?"▶":"⏸";$("bPause").classList.toggle("on",paused);
+function togglePause(){paused=!paused;$("bPause").textContent=paused?"▶":"⏸";$("bPause").classList.toggle("on",paused);saveSettings();
   say(paused?"时间停住了。天色不会再变，慢慢看。":"时间继续走，太阳往山那边去了。",4.2);}
 $("bPause").addEventListener("click",togglePause);
 function drawAutoBtn(){$("autoBtn").innerHTML=(autoWalk?"停下":"自动走")+"<small>"+(TOUCH?"":"F")+"</small>";
@@ -659,12 +677,13 @@ function toggleAuto(){
 $("autoBtn").addEventListener("click",e=>{e.preventDefault();toggleAuto();});
 drawAutoBtn();
 $("ver").textContent=VER;const vv=$("veilVer");if(vv)vv.textContent=VER;
+syncSettingsUI();
 function stopAuto(){if(autoWalk){autoWalk=false;drawAutoBtn();}}
 function drawViewBtn(){$("viewBtn").innerHTML="视角<small>"+(topView?"俯视":"第一人称")+"</small>";
   $("viewBtn").classList.toggle("on",topView);}
 function toggleView(){
   if(!started)return;
-  topView=!topView;topPan.x=0;topPan.z=0;cam.pitch=0;drawViewBtn();   // 保留 tapTarget/autoWalk：切视角不打断走路
+  topView=!topView;topPan.x=0;topPan.z=0;cam.pitch=0;drawViewBtn();saveSettings();   // 保留 tapTarget/autoWalk：切视角不打断走路
   say(topView?"俯视角：点地面就朝那里走；WASD / 摇杆也能走，拖画面平移看周围。":"回到第一人称，继续走。",3.6);
 }
 $("viewBtn").addEventListener("click",e=>{e.preventDefault();toggleView();});
@@ -676,6 +695,7 @@ function toggleSound(){
   if(master)master.gain.value=muted?0:.62;   // 风声/音乐/音效都走 master，一起静音
   $("bSound").textContent=muted?"♪̸":"♪";
   $("bSound").classList.toggle("on",!muted);
+  saveSettings();
 }
 $("bSound").addEventListener("click",toggleSound);
 $("bHelp").addEventListener("click",()=>showPanel());
@@ -743,9 +763,9 @@ function netStart(){
     else if(m.t==="p"){
       if(m.id===net.id)return;
       const old=net.peers.get(m.id);
-      if(old){old.tx=m.x;old.tz=m.z;if(m.n)old.n=String(m.n).slice(0,12);old.last=performance.now();}
+      if(old){old.tx=m.x;old.tz=m.z;if(m.n)old.n=String(m.n).slice(0,12);old.yaw=+m.y||0;old.s=m.s?1:0;old.last=performance.now();}
       else net.peers.set(m.id,{x:m.x,z:m.z,tx:m.x,tz:m.z,n:String(m.n||"散步者").slice(0,12),last:performance.now(),
-        dirx:0,dirz:1,spd:0,walk:0,ph:Math.random()*TAU,emote:null});
+        dirx:0,dirz:1,spd:0,walk:0,ph:Math.random()*TAU,emote:null,yaw:+m.y||0,s:m.s?1:0,sitV:m.s?1:0});
     }else if(m.t==="emote"){
       const pr=net.peers.get(m.id);
       if(pr)pr.emote={e:String(m.e||"").slice(0,12),t0:performance.now()};
@@ -759,17 +779,19 @@ function netUpdate(dt){
   else if(net.ws.readyState===1){
     net.sendT-=dt;
     if(net.sendT<=0){net.sendT=.12;
-      try{net.ws.send(JSON.stringify({t:"pos",x:Math.round(cam.x),z:Math.round(cam.z),y:Math.round(cam.yaw*100)/100,n:net.me}));}catch(e){}}
+      try{net.ws.send(JSON.stringify({t:"pos",x:Math.round(cam.x),z:Math.round(cam.z),y:Math.round(cam.yaw*100)/100,s:sitting?1:0,n:net.me}));}catch(e){}}
     const now=performance.now();
     for(const [id,pr] of net.peers){
       pr.x+=(pr.tx-pr.x)*Math.min(1,dt*7);pr.z+=(pr.tz-pr.z)*Math.min(1,dt*7);
       // 由「目标-当前位置」的滞后量估算速度（稳态下 lag≈速度/7）：比逐帧位移差稳定，
       // 不依赖服务端推送频率；驱动行走动画与俯视朝向（服务端只转发坐标，不转发朝向）。
       if(pr.dirx===undefined){pr.dirx=0;pr.dirz=1;pr.spd=0;pr.walk=0;pr.ph=0;}
+      if(pr.sitV===undefined)pr.sitV=pr.s?1:0;
+      pr.sitV+=((pr.s?1:0)-pr.sitV)*Math.min(1,dt*7);   // 坐下/起身的坐姿过渡
       const lx=pr.tx-pr.x,lz=pr.tz-pr.z,lag=Math.hypot(lx,lz),ds=lag*7;
       pr.spd+=(ds-pr.spd)*Math.min(1,dt*8);
       if(lag>.4){const k=Math.min(1,dt*8);pr.dirx+=(lx/lag-pr.dirx)*k;pr.dirz+=(lz/lag-pr.dirz)*k;}
-      const moving=pr.spd>14;
+      const moving=!pr.s&&pr.spd>14;
       pr.walk+=((moving?1:0)-pr.walk)*Math.min(1,dt*9);
       pr.ph+=dt*(moving?7+Math.min(2.6,pr.spd*.028):1.8);
       if(now-pr.last>6000)net.peers.delete(id);
@@ -1389,17 +1411,17 @@ function drawLamp(o,p,s,night,amb,dir){
    每帧按相机相对方位角投影各个面，所以正面、斜侧、侧面、背面都各自成立，
    水平转动时连续变化，不再是永远正对镜头的一张正面图。 */
 const BENCH_BOXES=[
-  [-40,40,22,28,-14,14,[172,126,80]],   // 坐板
-  [-40,40,48,58,-18,-14,[158,112,72]],  // 靠背上横板
-  [-40,40,34,44,-18,-14,[152,106,68]],  // 靠背下横板
-  [-40,-34,22,58,-18,-14,[136,94,60]],  // 靠背立柱 左
-  [34,40,22,58,-18,-14,[136,94,60]],    // 靠背立柱 右
-  [-40,-34,0,22,8,14,[96,96,92]],       // 左前腿
-  [-40,-34,0,22,-14,-8,[96,96,92]],     // 左后腿
-  [34,40,0,22,8,14,[96,96,92]],         // 右前腿
-  [34,40,0,22,-14,-8,[96,96,92]],       // 右后腿
-  [-40,-34,44,48,-14,14,[116,82,52]],   // 扶手 左
-  [34,40,44,48,-14,14,[116,82,52]]      // 扶手 右
+  [-40,40,8,14,-14,14,[172,126,80]],    // 坐板（椅面顶 14：与人物腿长/半身比例一致，坐下后头顶与站立基本等高）
+  [-40,40,34,44,-18,-14,[158,112,72]],  // 靠背上横板
+  [-40,40,20,30,-18,-14,[152,106,68]],  // 靠背下横板
+  [-40,-34,8,44,-18,-14,[136,94,60]],   // 靠背立柱 左
+  [34,40,8,44,-18,-14,[136,94,60]],     // 靠背立柱 右
+  [-40,-34,0,8,8,14,[96,96,92]],        // 左前腿
+  [-40,-34,0,8,-14,-8,[96,96,92]],      // 左后腿
+  [34,40,0,8,8,14,[96,96,92]],          // 右前腿
+  [34,40,0,8,-14,-8,[96,96,92]],        // 右后腿
+  [-40,-34,30,34,-14,14,[116,82,52]],   // 扶手 左
+  [34,40,30,34,-14,14,[116,82,52]]      // 扶手 右
 ];
 const BENCH_FACES=(()=>{
   const out=[];
@@ -1423,7 +1445,7 @@ function benchPush(o,p,s,night,amb,al,list){
   const ca=Math.cos(o.a),sa=Math.sin(o.a),rel=o.a-cam.yaw;
   const baseY=groundH(o.x,o.z);
   const rx=(80*.55*Math.abs(Math.cos(rel))+28*.9*Math.abs(Math.sin(rel)))*s;
-  const ry=(28*.55*Math.abs(Math.cos(rel))+80*.18*Math.abs(Math.sin(rel)))*s+2*s;
+  const ry=(18*.55*Math.abs(Math.cos(rel))+80*.18*Math.abs(Math.sin(rel)))*s+2*s;
   const sunSide=Math.sin(SUN_AZ-cam.yaw);
   list.push({o:{t:"benchShadow",rx,ry,sunSide},p:{f:p.f+6,x:p.x,y:p.y,s},al});
   const eyeY=camGroundY+eyeH;
@@ -1457,20 +1479,65 @@ function drawBenchFace(o,amb){
   ctx.closePath();ctx.fill();
 }
 function peerPose(pr){
-  // pr.walk：0 站立 → 1 行走；ph：步频相位。返回腿部摆动 sw(±1)、身体起伏 bob
+  // pr.walk：0 站立 → 1 行走；ph：步频相位；sitV：坐姿过渡 0..1。返回腿部摆动 sw(±1)、身体起伏 bob、是否坐姿
   if(!pr)return {sw:0,bob:0};
+  if((pr.sitV||0)>.45)return {sw:0,bob:0,sit:true};
   if(pr.walk<=.25)return {sw:0,bob:Math.sin(pr.ph)*1.2};
   const k=((Math.floor(pr.ph/(Math.PI/2))%4)+4)%4;
   const W=[[1,0],[0,2.2],[-1,0],[0,2.2]][k];
   return {sw:W[0]*pr.walk,bob:W[1]*pr.walk};
 }
 function peerFrame(pr){
-  // 0 = 站立；1..4 = 行走四帧（单调循环）
+  // 0 = 站立；1..4 = 行走四帧；5 = 坐姿
+  if(pr&&(pr.sitV||0)>.45)return 5;
   if(!pr||pr.walk<=.3)return 0;
   return 1+((Math.floor(pr.ph/(Math.PI/2))%4)+4)%4;
 }
+// 其他玩家头顶高度（世界单位）：站姿头顶约 55.5，坐姿约 68；名字牌/表情气泡按它贴头顶
+function peerHeadH(pr){return 55.5-5.5*((pr&&pr.sitV)||0);}
 function drawPeer(o,p,s,amb,pose){
   const x=p.x,y=p.y;
+  if(pose&&pose.sit){
+    // 坐姿：椅面顶 14*s。与站/走共用同一套配色与部件尺寸，但做出明确的“坐着”剪影：
+    // 躯干坐低（22 高，比站立矮一截）、屈膝大腿前伸→膝盖在两块裤色圆、小腿短而内收垂地、
+    // 双手搭在大腿/膝上；头顶约 52.5*s，比站姿 58.5*s 明显矮，不再像直挺挺站着。
+    const SEAT=14;
+    ell(x,y+2*s,12*s,3.4*s,"rgba(20,40,25,.18)");
+    ctx.lineCap="round";
+    // 小腿（短、略向内收）+ 鞋
+    ctx.strokeStyle=fc([70,84,110],amb);ctx.lineWidth=Math.max(1.5,5.2*s);
+    ctx.beginPath();ctx.moveTo(x-6*s,y-12*s);ctx.lineTo(x-5.2*s,y-1.7*s);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x+6*s,y-12*s);ctx.lineTo(x+5.2*s,y-1.7*s);ctx.stroke();
+    ell(x-5.2*s,y-1.3*s,4*s,2.1*s,fc([62,54,46],amb));
+    ell(x+5.2*s,y-1.3*s,4*s,2.1*s,fc([62,54,46],amb));
+    // 屈膝：大腿从臀前伸到膝盖（座面高度），膝盖画成圆鼓的裤色团（正面看坐着最明显的特征）
+    ctx.strokeStyle=fc([76,90,116],amb);ctx.lineWidth=Math.max(1.8,6.2*s);
+    ctx.beginPath();ctx.moveTo(x-4.2*s,y-13.4*s);ctx.lineTo(x-6*s,y-12*s);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x+4.2*s,y-13.4*s);ctx.lineTo(x+6*s,y-12*s);ctx.stroke();
+    ell(x-6*s,y-12*s,3*s,2.5*s,fc([76,90,116],amb));
+    ell(x+6*s,y-12*s,3*s,2.5*s,fc([76,90,116],amb));
+    // 躯干：坐实在椅面（底 y-SEAT），上身略收（16.6×22），肩膀降低
+    rr(x-8.3*s,y-(SEAT+22)*s,16.6*s,22*s,Math.max(1,5.5*s),fc([232,136,111],amb));
+    // 双臂：肩→肘在外侧，前臂向内收、双手（肤色小圆）搭在腿上
+    ctx.strokeStyle=fc([210,116,94],amb);ctx.lineWidth=Math.max(1.4,3.8*s);
+    ctx.beginPath();ctx.moveTo(x-8.6*s,y-(SEAT+19)*s);ctx.lineTo(x-10.6*s,y-(SEAT+11)*s);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x+8.6*s,y-(SEAT+19)*s);ctx.lineTo(x+10.6*s,y-(SEAT+11)*s);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x-10.6*s,y-(SEAT+11)*s);ctx.lineTo(x-6.6*s,y-(SEAT+4)*s);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(x+10.6*s,y-(SEAT+11)*s);ctx.lineTo(x+6.6*s,y-(SEAT+4)*s);ctx.stroke();
+    ell(x-6.3*s,y-(SEAT+3.6)*s,2.7*s,2.4*s,fc([245,210,172],amb));
+    ell(x+6.3*s,y-(SEAT+3.6)*s,2.7*s,2.4*s,fc([245,210,172],amb));
+    // 头 + 头发：头略低（中心 SEAT+28，发冠顶 ≈ 52.5*s）
+    ell(x,y-(SEAT+28)*s,7.5*s,7.5*s,fc([245,210,172],amb));
+    ctx.fillStyle=fc([84,70,60],amb);ctx.beginPath();ctx.arc(x,y-(SEAT+31)*s,7.5*s,Math.PI,TAU);ctx.fill();
+    if(s>1.05&&o.n){
+      ctx.font="600 "+Math.min(15,Math.max(10,9*Math.min(2,s)))+"px -apple-system,'PingFang SC',sans-serif";
+      ctx.textAlign="center";ctx.textBaseline="alphabetic";
+      const tx=clamp(x,44,vw-44),ty=clamp(y-peerHeadH({sitV:1})*s-5,64,vh-10);
+      ctx.lineWidth=3;ctx.strokeStyle="rgba(30,25,20,.55)";ctx.strokeText(o.n,tx,ty);
+      ctx.fillStyle="rgba(255,250,240,.95)";ctx.fillText(o.n,tx,ty);
+    }
+    return;
+  }
   const sw=pose?pose.sw:0,bob=pose?pose.bob:0;
   ell(x,y+2*s,13*s,4*s,"rgba(20,40,25,.18)");
   const hipY=y-14*s-bob*s;
@@ -1493,7 +1560,7 @@ function drawPeer(o,p,s,amb,pose){
   if(s>1.05&&o.n){
     ctx.font="600 "+Math.min(15,Math.max(10,9*Math.min(2,s)))+"px -apple-system,'PingFang SC',sans-serif";
     ctx.textAlign="center";ctx.textBaseline="alphabetic";
-    const tx=clamp(x,44,vw-44),ty=clamp(y-63*s,64,vh-10);
+    const tx=clamp(x,44,vw-44),ty=clamp(y-55.5*s-5,64,vh-10);
     ctx.lineWidth=3;ctx.strokeStyle="rgba(30,25,20,.55)";ctx.strokeText(o.n,tx,ty);
     ctx.fillStyle="rgba(255,250,240,.95)";ctx.fillText(o.n,tx,ty);
   }
@@ -1529,7 +1596,8 @@ function drawEmotes2D(){
     const p=proj(pr.x,pr.z,8);if(!p||p.f>1600)continue;
     if(p.x<-60||p.x>vw+60)continue;
     const al=clamp((p.f-8)/10,0,1);if(al<=.05)continue;
-    drawEmoteBubble2D(pr.emote.e,p.x,p.y-96*p.s,Math.min(55,44*Math.min(1.25,p.s)),age);
+    const esz=Math.min(55,44*Math.min(1.25,p.s));
+    drawEmoteBubble2D(pr.emote.e,p.x,p.y-peerHeadH(pr)*p.s-18-4-esz*.5,esz,age);   // 贴在名字文字上方，不盖住名字
   }
   if(myEmote){
     const age=(now-myEmote.t0)/1000;
@@ -1728,10 +1796,10 @@ function drawBenchTop(o,amb){
   const P=(lx,lz,h)=>{const z0=o.z-lx*sa+lz*ca;return{x:o.x+lx*ca+lz*sa,z:z0+(h||0)*EO};};
   const quad=(pts,c)=>{ctx.fillStyle=c;ctx.beginPath();pts.forEach((q,i)=>{const w=P(q[0],q[1],q[2]);i?ctx.lineTo(w.x,w.z):ctx.moveTo(w.x,w.z);});ctx.closePath();ctx.fill();};
   quad([[-42,-18,0],[42,-18,0],[42,16,0],[-42,16,0]],"rgba(16,34,22,.16)");
-  quad([[-40,-18,18],[40,-18,18],[40,-18,58],[-40,-18,58]],rgb(shade([148,102,66],amb)));
-  quad([[-40,-14,20],[40,-14,20],[40,14,20],[-40,14,20]],rgb(shade([188,140,92],amb)));
-  quad([[-40,-14,22],[-34,-14,22],[-34,-14,46],[-40,-14,46]],rgb(shade([118,84,54],amb)));
-  quad([[34,-14,22],[40,-14,22],[40,-14,46],[34,-14,46]],rgb(shade([118,84,54],amb)));
+  quad([[-40,-18,14],[40,-18,14],[40,-18,44],[-40,-18,44]],rgb(shade([148,102,66],amb)));
+  quad([[-40,-14,14],[40,-14,14],[40,14,14],[-40,14,14]],rgb(shade([188,140,92],amb)));
+  quad([[-40,-14,14],[-34,-14,14],[-34,-14,42],[-40,-14,42]],rgb(shade([118,84,54],amb)));
+  quad([[34,-14,14],[40,-14,14],[40,-14,42],[34,-14,42]],rgb(shade([118,84,54],amb)));
 }
 function drawPersonTop(px,pz,fx,fz,body,head,seated){
   ell(px,pz,15,14,"rgba(16,34,22,.25)");
@@ -1741,13 +1809,13 @@ function drawPersonTop(px,pz,fx,fz,body,head,seated){
     ctx.strokeStyle=body;ctx.lineWidth=4.6;ctx.lineCap="round";
     for(const k of [-6,6]){
       ctx.beginPath();
-      ctx.moveTo(px+fx*7+rx*k,pz+fz*7+rz*k+19*EO);
+      ctx.moveTo(px+fx*7+rx*k,pz+fz*7+rz*k+11*EO);
       ctx.lineTo(px+fx*22+rx*k,pz+fz*22+rz*k+2.5*EO);
       ctx.stroke();
     }
-    ell(px,pz+23*EO,13.5,11.5*EO,body);
-    ell(px+fx*2,pz+41*EO,8.5,8.5*EO,head);
-    ell(px+fx*2,pz+47*EO,6,6*EO,"rgba(74,56,44,.85)");
+    ell(px,pz+14*EO,13.5,10.5*EO,body);
+    ell(px+fx*2,pz+30*EO,8.5,8.5*EO,head);
+    ell(px+fx*2,pz+36*EO,6,6*EO,"rgba(74,56,44,.85)");
   }else{
     ctx.fillStyle="rgba(255,248,238,.92)";
     ctx.beginPath();
@@ -1906,7 +1974,10 @@ function drawTop(){
     }else if(t==="me"){
       drawPersonTop(cam.x,cam.z,Math.sin(cam.yaw),Math.cos(cam.yaw),pBody,pHead,sitting&&sitState==="sit");
     }else if(t==="peer"){
-      drawPersonTop(o.x,o.z,o.pr&&o.pr.dirx!==undefined?o.pr.dirx:0,o.pr&&o.pr.dirz!==undefined?o.pr.dirz:1,qBody,pHead,false);
+      const sit=o.pr&&(o.pr.sitV||0)>.5;
+      const fx=sit?Math.sin(o.pr.yaw||0):(o.pr&&o.pr.dirx!==undefined?o.pr.dirx:0);
+      const fz=sit?Math.cos(o.pr.yaw||0):(o.pr&&o.pr.dirz!==undefined?o.pr.dirz:1);
+      drawPersonTop(o.x,o.z,fx,fz,qBody,pHead,!!sit);
     }
   }
   // 暮色 / 夜晚叠加（压暗地图层；灯光稍后再加色叠加，保持明亮）
@@ -2152,7 +2223,7 @@ function glSpritesInit(){
   S.lampL=MS(96,224,()=>{drawLamp({side:-1},{x:45,y:216,s:1},1,0,1);},45,216);
   S.lampR=MS(96,224,()=>{drawLamp({side:1},{x:45,y:216,s:1},1,0,1);},45,216);
   // 联机人物：站立 + 行走 4 帧（腿部/手臂交替摆动、身体起伏）
-  S.peer=[{sw:0,bob:0},{sw:1,bob:0},{sw:0,bob:2.2},{sw:-1,bob:0},{sw:0,bob:2.2}]
+  S.peer=[{sw:0,bob:0},{sw:1,bob:0},{sw:0,bob:2.2},{sw:-1,bob:0},{sw:0,bob:2.2},{sit:true}]
     .map(ps=>MS(80,100,()=>{drawPeer({n:null},{x:40,y:92,s:1,f:100},1,1,ps);},40,92));
   S.pick=PICKS.map((_,k)=>MS(64,64,()=>{drawPick({k,seed:1},{x:32,y:34,s:1,f:100},1,0);},32,34));
   S.bfly=[0,1,2].map(k=>MS(40,40,()=>{drawBfly({x:20,y:20},20,1,{c:k,ph:1});},20,20));
@@ -2231,8 +2302,8 @@ function drawPeerNames2D(){
     const fs=Math.min(15,Math.max(10,9*Math.min(2,p.s)));
     ctx.save();ctx.globalAlpha=al;ctx.font="600 "+fs+"px -apple-system,'PingFang SC',sans-serif";
     ctx.textAlign="center";ctx.textBaseline="alphabetic";
-    ctx.lineWidth=3;ctx.strokeStyle="rgba(30,25,20,.55)";ctx.strokeText(pr.n,p.x,p.y-63*p.s);
-    ctx.fillStyle="rgba(255,250,240,.95)";ctx.fillText(pr.n,p.x,p.y-63*p.s);
+    ctx.lineWidth=3;ctx.strokeStyle="rgba(30,25,20,.55)";ctx.strokeText(pr.n,p.x,p.y-56*p.s-7);
+    ctx.fillStyle="rgba(255,250,240,.95)";ctx.fillText(pr.n,p.x,p.y-56*p.s-7);
     ctx.restore();
   }
 }
@@ -2290,7 +2361,7 @@ function drawObjectsGL(sky){
     const ca=Math.cos(o.a),sa=Math.sin(o.a),rel=o.a-cam.yaw;
     const baseY=groundH(o.x,o.z),eyeY=camGroundY+eyeH;
     const rx=(80*.55*Math.abs(Math.cos(rel))+28*.9*Math.abs(Math.sin(rel)))*s;
-    const ry=(28*.55*Math.abs(Math.cos(rel))+80*.18*Math.abs(Math.sin(rel)))*s+2*s;
+    const ry=(18*.55*Math.abs(Math.cos(rel))+80*.18*Math.abs(Math.sin(rel)))*s+2*s;
     const sunSide=Math.sin(SUN_AZ-cam.yaw);
     const kx=rx*32/30,ky=ry*32/30,sx=p.x-sunSide*30*s,sy=p.y+2*s;
     pushQuad([{x:sx-kx,y:sy-ky},{x:sx+kx,y:sy-ky},{x:sx-kx,y:sy+ky},{x:sx+kx,y:sy+ky}],
@@ -2493,7 +2564,11 @@ function drawObjectsGL(sky){
     const al=clamp((p.f-16)/55,0,1)*fade;
     const nl=clamp((p.f-8)/10,0,1)*fade;   // 名字/表情的 alpha 独立：两人贴近、人物本体淡出时仍显示名字与表情气泡
     const fogT=clamp((p.f-300)/1300,0,.72);
-    if(al>.02)sprite(SPR.peer[peerFrame(pr)],p,40,92,80,100,p.s,p.s,al,fogT,al<.97?1:0);
+    if(al>.02){
+      // 坐姿：精灵稍提前 2 单位深度，避免被椅面顶板整块切掉腿/身体（腿仍在椅面下方）
+      const sp=(pr.sitV||0)>.45?{x:p.x,y:p.y,f:p.f-19.5,s:p.s}:p;   // 坐姿整人画在长椅面之前，避免座板/靠背把身体切成两截
+      sprite(SPR.peer[peerFrame(pr)],sp,40,92,80,100,p.s,p.s,al,fogT,al<.97?1:0);
+    }
     if(nl>.02)names.push({n:pr.n,p,al:nl,pr});
   }
   if(night<.6){
@@ -2569,7 +2644,8 @@ function drawObjectsGL(sky){
     const p=nm.p,lb=glLabel(nm.n);
     const F=Math.min(16,Math.max(11,10*Math.min(2,p.s))),sc=F/28,w=lb.w*sc,h=lb.h*sc;
     const cx=clamp(p.x,w*.5+6,vw-w*.5-6);
-    const cy=clamp(p.y-80*p.s,h*.5+56+62,vh-h*.5-6);   // clamp：贴近时名字牌不飞出屏幕 / 不被 HUD 压住，且给上方表情气泡留 62px
+    const cy=clamp(p.y-peerHeadH(nm.pr)*p.s-h*.5-5,h*.5+56+62,vh-h*.5-6);   // 紧贴头顶 5px（坐姿头更高）；clamp 兜底并给气泡留位
+    nm.cy=cy;nm.h=h;
     addOverlay(lb.tex,cx,cy,w,h,nm.al,p.f);
   }
   // 表情气泡：跟着玩家头顶，弹出→上飘→淡出（聊天表情由客户端广播，2.8 秒后消失）
@@ -2582,9 +2658,10 @@ function drawObjectsGL(sky){
     const pop=age<.18?age/.18*1.15:(age<.32?1.15-(age-.18)/.14*.15:1);
     const al=Math.min(1,age/.08)*clamp((2.8-age)/.5,0,1);
     const sz=Math.min(58,46*nm.p.s*pop);
-    // 短距离慢飘 + 屏幕内兜底：两人贴近时 p.s 很大，原来的头顶偏移和上飘会把气泡顶出屏幕
+    // 紧贴名字牌上方 4px + 短距离慢飘 + 屏幕内兜底（名字牌已按头顶 clamp/定位）
+    const nameTop=(nm.cy||0)-(nm.h||20)*.5;
     const cx=clamp(nm.p.x,sz*.5+6,vw-sz*.5-6);
-    const cy=clamp(nm.p.y-96*nm.p.s-sz*.5-emoteRise(age),sz*.5+56,vh-sz*.5-6);
+    const cy=clamp(nameTop-4-sz*.5-emoteRise(age),sz*.5+56,vh-sz*.5-6);
     addOverlay(tx.tex,cx,cy,sz,sz,al,nm.p.f);
   }
   if(myEmote){
@@ -2711,6 +2788,7 @@ window.__creekInfo=z=>{const cx=creekX(z),surf=creekSurf(z);return{z,surf:+surf.
 // 联机自测钩子：注入/移动/移除假玩家（不经过服务器，仅用于自动化验证动画与名字牌）
 window.__peerAdd=(x,z,n)=>{const id="t"+Math.floor(Math.random()*1e6);net.peers.set(id,{x,z,tx:x,tz:z,n:String(n||"测试散步者").slice(0,12),last:performance.now(),dirx:0,dirz:1,spd:0,walk:0,ph:0,emote:null});return id;};
 window.__peerEmote=(id,e)=>{const p=net.peers.get(id);if(p){p.emote={e:String(e||"👋"),t0:performance.now()};return true;}return false;};
+window.__peerSit=(id,v)=>{const p=net.peers.get(id);if(p){p.s=v?1:0;if(v)p.sitV=1;return true;}return false;};
 window.__peerMove=(id,x,z)=>{const p=net.peers.get(id);if(!p)return false;p.tx=x;p.tz=z;p.last=performance.now();return true;};
 window.__peerDel=id=>net.peers.delete(id);
 window.__peerState=()=>Array.from(net.peers.entries()).map(([id,p])=>({id,x:+p.x.toFixed(1),z:+p.z.toFixed(1),walk:+p.walk.toFixed(2),frame:peerFrame(p),spd:Math.round(p.spd),dx:+p.dirx.toFixed(2),dz:+p.dirz.toFixed(2),n:p.n,emote:p.emote?p.emote.e:null}));

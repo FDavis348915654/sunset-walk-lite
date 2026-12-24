@@ -40,6 +40,7 @@ const server = http.createServer((req, res) => {
 });
 
 /* ---------------- 最小 WebSocket（RFC6455） ---------------- */
+const ROOM_MAX = 8;   // 每个房间最多 8 人（同时在线）
 const clients = new Set();
 const rooms = new Map(); // room -> Set(client)
 let seq = 1;
@@ -117,9 +118,12 @@ function handleMsg(c, peers, msg) {
   }
   const x = Number(m.x), z = Number(m.z);
   if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+  const y = Number(m.y);
   const out = JSON.stringify({
     t: "p", id: c.id,
     x: Math.round(x), z: Math.round(z),
+    y: Number.isFinite(y) ? Math.round(y * 100) / 100 : 0,
+    s: m.s ? 1 : 0,
     n: String(m.n || "散步者").slice(0, 12)
   });
   for (const p of peers) if (p !== c) send(p.socket, out);
@@ -131,8 +135,18 @@ server.on("upgrade", (req, socket, head) => {
   if (u.pathname !== "/ws") { socket.destroy(); return; }
   const key = req.headers["sec-websocket-key"];
   if (!key) { socket.destroy(); return; }
-  const room = ((u.searchParams.get("room") || "lobby").replace(/[^\w-]/g, "") || "lobby").slice(0, 24);
-  if ((rooms.get(room) ? rooms.get(room).size : 0) >= 60) {
+  const baseRoom = ((u.searchParams.get("room") || "lobby").replace(/[^\w-]/g, "") || "lobby").slice(0, 24);
+  const roomCount = r => (rooms.get(r) ? rooms.get(r).size : 0);
+  // 满员自动溢出到新房间：lobby → lobby-2 → lobby-3 …（每房 ROOM_MAX 人，依次填满）
+  let room = baseRoom;
+  if (roomCount(room) >= ROOM_MAX) {
+    for (let i = 2; i < 1000; i++) {
+      const suffix = "-" + i;
+      const r = baseRoom.slice(0, 24 - suffix.length) + suffix;
+      if (roomCount(r) < ROOM_MAX) { room = r; break; }
+    }
+  }
+  if (roomCount(room) >= ROOM_MAX) {
     try { socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n"); } catch (e) {}
     socket.destroy();
     return;
@@ -154,7 +168,7 @@ server.on("upgrade", (req, socket, head) => {
   const peers = rooms.get(room);
   peers.add(c);
   clients.add(c);
-  send(socket, JSON.stringify({ t: "welcome", id: c.id }));
+  send(socket, JSON.stringify({ t: "welcome", id: c.id, room }));
 
   const onData = chunk => {
     socket.isAlive = true;
