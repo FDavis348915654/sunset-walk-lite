@@ -6,7 +6,7 @@
 ## 0. 一句话现状
 
 《走到日落》第一人称散步模拟器：单文件前端（`sunset-walk-lite/index.html`，约 13 万字符）+ 零依赖 Node 联机服务（`sunset-walk-lite/server.js`）。
-当前版本 **v1.3.4**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
+当前版本 **v1.3.7**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
 
 **用户约定（必须遵守）**
 - 每次改动都要：**递增版本号**（`#ver` 文本 + `const VER` + 出发界面 `#veilVer` 同步改，每次 +0.0.1），并直接发布线上。
@@ -78,6 +78,7 @@
    - 公路条带：`ROAD_OFF` 5 列 × `pathX±(HALF+2)`；
    - 河流/湖岸：`RIVER_F` 15 列按 `riverHalf` 比例。
    地形深度带 `+1.2` 偏移防 z-fight。**曾因横断面采样太粗（9 列）导致水面出现矩形色块，改密后修复**。
+1.5) **road**（独立纹理 `GL.roadTex`，写深度）：公路四边带 UV（u=横向 0..1、v=z/300 纵向 REPEAT），绘制带砂砾/磨痕/落叶的土路纹理；无 WebGL 时仍回退 2D `drawRoad`。
 2. **solid**（写深度、混合普通）：长椅面（`benchGL`，11 盒 66 面 `BENCH_FACES`）+ **水面**（`pushPoly(..., kind=3)`，小溪用 `creekSurf`、河流用 `riverSurf`，按 `GL.WSEGS` 16/36/84/150 切段，每段 `terrainOcc<.1` 跳过）+ 水面细水纹放在 sprites 桶（depth 减 3 浮在水面上）。
 3. **sprites**（只测深度不写深度，按 depth 远→近排序）：树/草/花/灌木/石头/树苗/芦苇/蕨/路牌/路灯/小发现/长椅影子/人物/蝴蝶/落叶/水纹。人物 `SPR.peer[peerFrame(pr)]`：0 站立 + 1~4 行走帧。
 4. **adds**（`blendFunc(ONE, ONE)`）：夜灯光晕。
@@ -127,6 +128,7 @@
 | 区块生成 | `getChunk2 / roadObjsFor` |
 | 投影 | `proj / projRaw / projElev / clipRoadQuad`；俯仰 `cam.pitch` 通过 `horizon` 偏移实现 |
 | 2D 背景 | `drawSky/drawClouds/drawSun/drawMountains/drawBirds/drawGround/drawFog/drawParticles`（`drawRoad/drawWater` 仅 `!GL.ok` 回退用） |
+| GL 公路纹理 | `glRoadTex()`（512×1024 程序化土路贴图）、`road` 桶 kind=5、UV `(横向0..1, z/300)` |
 | 2D 物体（回退+俯视） | `drawObjects / drawTop / drawTree / drawBush / drawBenchTop / drawPersonTop / drawPeer / drawEmoteBubble2D / drawEmotes2D` |
 | GL | `glInit / glTexFromCanvas / makeSprite / glSpritesInit / glLabel / glEmoteTex / drawObjectsGL` |
 | 联机 | `netStart / netUpdate / sendEmote / toggleEmotePanel` |
@@ -151,6 +153,9 @@
 - v1.3.0：新增地形/路面深度预写（depthOnly）+ 顶点着色器透视正确深度（`w=a_depth`）+ `computeSil` 加密到 64列/1.2。
 - v1.3.1：溪谷深度网格横断面从 9 列加密为 25 列（河槽附近 4~9 单位），修水面被矩形色块遮挡。
 - v1.3.2：横屏/桌面 FOV 优化（原来 `1.6-.22*ar` 越宽越窄；现在横屏按纵向 ≥63° 反推，16:9 约 95°、手机横屏约 106°，竖屏不变）。
+- v1.3.7：修复路灯朝向（原来 `drawLamp` 灯臂按 `+o.side*26` 画成朝路外，实际路灯在 `pathX±105`、路面在 `-side` 方向）——灯臂改为朝路中心 `-o.side`；Sprite `lampL/lampR` 烘焙语义对应新方向，GL 与 2D 回退均按相机 `cs` 符号镜像（`dir=-o.side*(cs<0?-1:1)`），夜灯光晕同步挪到灯头实际位置 `p.x+dir*26*s`；俯视路灯新增朝路横臂与灯头。
+- v1.3.6：路面纹理降对比（用户要求细节变淡、不抢景点）——`glRoadTex()` 石子 160→70、落叶 16→8、裂纹 10→5、树枝 6→3，所有阴影/亮面/叶脉/磨痕/土斑 alpha 约减半，石子/落叶尺寸缩小；俯视路面砂砾点同步减淡缩小。
+- v1.3.5：丰富路面表现——新增 `glRoadTex()`（512×1024 程序化无缝土路纹理：砂砾、两条磨痕、土斑、细裂纹、落叶、枯枝、脏边），公路改走独立 `road` 桶（kind=5，带 UV、`TEXTURE_WRAP_T=REPEAT`）写深度绘制；俯视路面加入细小砂砾/落叶点；README 演示图同步更新为 v1.3.5 纹理路面。
 - v1.3.4：出发界面（#veil）增加当前版本号显示（`#veilVer`，由 `VER` 动态写入）；修正出发界面手机操作说明（摇杆左右=平移、拖动可上下左右看）。
 - v1.3.3：① 公路改为在 GL 深度层里绘制（`pushPoly` 颜色 + 写深度，颜色/雾与 2D `drawRoad` 一致），GL 模式下不再走 2D `drawRoad` 的地形轮廓裁剪与 `terrainOcc` 半透明淡出，修复“背景盖住/截断路面”；② 第一人称操作：`A/D`、方向键、摇杆左右改为平移（strafe），视角转向完全交给拖动；新增 `cam.pitch`，拖动画面上下可抬头/低头（`horizon = vh*.47 + bobY + tan(pitch)*focal`，俯仰限制约 ±42% 屏高对应的角度），自动走松手后 yaw/pitch 一起回正，切俯视重置 pitch。
 

@@ -180,7 +180,7 @@
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
 <div id="vig"></div>
-<div id="ver">v1.3.4</div>
+<div id="ver">v1.3.7</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -221,7 +221,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.3.4</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.3.7</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -242,7 +242,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.3.4";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.3.7";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -1271,7 +1271,7 @@ function drawObjects(sky){
     ctx.globalAlpha=it.al;
     if(o.t==="tree")drawTree(o,p,s,night,amb);
     else if(o.t==="flower")drawFlower(o,p,s,amb);
-    else if(o.t==="lamp")drawLamp(o,p,s,night,amb);
+    else if(o.t==="lamp")drawLamp(o,p,s,night,amb,-o.side*(cs<0?-1:1));
     else if(o.t==="bf")drawBenchFace(o,amb);
     else if(o.t==="benchShadow")drawBenchShadow(o,p,s,night);
     else if(o.t==="pick")drawPick(o,p,s,night);
@@ -1325,12 +1325,15 @@ function drawFlower(o,p,s,amb){
   ell(x+sw,y-15*s*o.s,3.4*s,3.4*s,fc(c,amb));
   if(p.f<700)ell(x+sw,y-15*s*o.s,1.3*s,1.3*s,fc([255,246,208],amb));
 }
-function drawLamp(o,p,s,night,amb){
+function drawLamp(o,p,s,night,amb,dir){
+  // 灯臂必须朝路面中心：路灯在路侧 o.side*105 处，路面在 -o.side 方向；
+  // 相机背向（cs<0）时镜像，保证从反向走来灯臂仍指向路中心。
   const x=p.x,y=p.y,h=200*s,lw=Math.min(5,Math.max(1.5,4.5*s));
+  const d=dir!==undefined?dir:-o.side;
   ctx.strokeStyle=fc([72,80,84],amb);ctx.lineWidth=lw;
   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y-h);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(x,y-h);ctx.lineTo(x+o.side*26*s,y-h);ctx.stroke();
-  const hx=x+o.side*26*s,hy=y-h;
+  ctx.beginPath();ctx.moveTo(x,y-h);ctx.lineTo(x+d*26*s,y-h);ctx.stroke();
+  const hx=x+d*26*s,hy=y-h;
   ell(hx,hy+4*s,Math.min(14,8*s),Math.min(10,6*s),fc([250,240,200],amb));
   if(night>.2){
     const R0=Math.min(300,110*s);
@@ -1727,6 +1730,16 @@ function drawTop(){
   roadPath();ctx.strokeStyle="rgba(96,84,58,.20)";ctx.lineWidth=HALF*2+18;ctx.stroke();
   roadPath();ctx.strokeStyle=rgb(shade([210,194,156],amb));ctx.lineWidth=HALF*2;ctx.stroke();
   roadPath();ctx.strokeStyle=rgb(mix(shade([210,194,156],amb),[255,250,230],.2));ctx.lineWidth=HALF*2-22;ctx.stroke();
+  // 俯视路面细节：细小砂砾 / 落叶点，避免路面是一整块单色
+  {
+    const zA2=Math.floor((z0-40)/24)*24;
+    for(let z=zA2;z<=z1+40;z+=24){
+      const s=Math.abs(Math.sin(z*12.9898))%1;
+      const lane=(s<.5?-1:1)*(0.2+((s*7)%.55));
+      const c=s<.34?"rgba(120,100,72,.13)":s<.68?"rgba(246,234,206,.20)":"rgba(198,140,76,.15)";
+      ellc(pathX(z)+lane*HALF,z,1.6+((s*13)%1)*1.6,c);
+    }
+  }
   // 河流（含湖段）与小溪
   {
     const wza=Math.floor((z0-60)/40)*40,wzb=z1+80;
@@ -1819,11 +1832,13 @@ function drawTop(){
       ctx.fillStyle=rgb(shade([120,90,60],amb));
       ctx.fillRect(o.x-17,py-3.6*EO,30,2.2*EO);ctx.fillRect(o.x-17,py+1.4*EO,20,2.2*EO);
     }else if(t==="lamp"){
-      const lh=172;
+      const lh=172,d=-o.side,hx=o.x+d*22,hy=o.z+lh*EO;
       ell(o.x+3,o.z+3,8,7,"rgba(16,34,22,.13)");
       ctx.fillStyle=rgb(shade([68,76,80],amb));
       ctx.fillRect(o.x-2.5,o.z,5,lh*EO);
-      ellc(o.x,o.z+lh*EO,5.5,rgb(shade([248,238,200],amb)));
+      // 顶部横臂朝路面中心，灯头挂在伸向路的那一端
+      ctx.fillRect(Math.min(o.x,hx)-2.5,hy-2,Math.abs(hx-o.x)+5,4);
+      ellc(hx,hy,5.5,rgb(shade([248,238,200],amb)));
     }else if(t==="bench"){
       drawBenchTop(o,amb);
     }else if(t==="pick"){
@@ -1974,6 +1989,84 @@ function glTexFromCanvas(c){
   g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.CLAMP_TO_EDGE);
   return t;
 }
+function glRoadTex(){
+  // 公路路面程序化纹理（512×1024，纵向可无缝重复）：沙土底、两条磨痕、明暗土斑、细裂纹、
+  // 砂砾小石子、小坑、落叶与小树枝、路缘脏边。让路面不再是一块单色平板，行走时有明显流动感。
+  // 整体通透克制：石子/落叶/裂纹/磨痕都压得很淡，只留一点“在走路”的流动感，
+  // 避免路面花样太抢眼，把视线让给两侧的树、花、溪流和晚霞。
+  const W=512,H=1024,c=document.createElement("canvas");c.width=W;c.height=H;
+  const x=c.getContext("2d"),rnd=mulberry(20261224);
+  x.fillStyle="#dccaa4";x.fillRect(0,0,W,H);
+  // 路沿略脏、中间略亮（横向渐变，保持柔和）
+  const lg=x.createLinearGradient(0,0,W,0);
+  lg.addColorStop(0,"rgba(128,108,76,.18)");lg.addColorStop(.07,"rgba(160,138,100,.06)");
+  lg.addColorStop(.24,"rgba(255,248,224,.06)");lg.addColorStop(.5,"rgba(255,251,232,.10)");
+  lg.addColorStop(.76,"rgba(255,248,224,.06)");lg.addColorStop(.93,"rgba(160,138,100,.06)");
+  lg.addColorStop(1,"rgba(128,108,76,.18)");
+  x.fillStyle=lg;x.fillRect(0,0,W,H);
+  // 两条纵向磨痕（周期对齐上下边，无缝重复；痕迹很淡）
+  for(const bx of [.30,.70]){
+    const path=()=>{const a=[];for(let y=0;y<=H;y+=8){
+      const xx=W*bx+Math.sin(y/H*TAU)*15+Math.sin(y/H*TAU*2+1.2)*5;
+      const w=24+6*Math.sin(y/H*TAU+.7);a.push([xx,w]);}return a;};
+    const a=path();x.beginPath();
+    for(let i=0;i<a.length;i++){const y=i*8,xx=a[i][0]-a[i][1];if(i===0)x.moveTo(xx,0);else x.lineTo(xx,y);}
+    for(let i=a.length-1;i>=0;i--){const y=i*8,xx=a[i][0]+a[i][1];if(i===a.length-1)x.lineTo(xx,H);else x.lineTo(xx,y);}
+    x.closePath();x.fillStyle="rgba(126,106,74,.055)";x.fill();
+  }
+  // 柔和土斑（上下环绕绘制，无接缝）
+  for(let i=0;i<90;i++){
+    const px=rnd()*W,py=rnd()*H,r=14+rnd()*50,dark=rnd()<.5;
+    const col=dark?"rgba(150,128,92,.045)":"rgba(255,246,218,.055)";
+    for(const yy of [py,py-H,py+H]){
+      if(yy<-r||yy>H+r)continue;
+      const gr=x.createRadialGradient(px,yy,1,px,yy,r);
+      gr.addColorStop(0,col);gr.addColorStop(1,"rgba(255,255,255,0)");
+      x.fillStyle=gr;x.fillRect(px-r,yy-r,r*2,r*2);
+    }
+  }
+  // 细裂纹 / 干泥缝（淡）
+  x.lineCap="round";
+  for(let i=0;i<5;i++){
+    let px=40+rnd()*(W-80),py=40+rnd()*(H-80),ang=rnd()*TAU;
+    x.strokeStyle="rgba(105,88,62,"+(0.05+rnd()*.05).toFixed(3)+")";x.lineWidth=.8+rnd()*.7;
+    x.beginPath();x.moveTo(px,py);
+    for(let k=0;k<4;k++){px+=Math.cos(ang)*(7+rnd()*12);py+=Math.sin(ang)*(7+rnd()*12);ang+=(rnd()-.5)*.9;x.lineTo(px,py);}
+    x.stroke();
+  }
+  // 小石子（数量减半、低对比：阴影很浅，石子颜色贴近路面底色）
+  for(let i=0;i<70;i++){
+    const px=10+rnd()*(W-20),py=10+rnd()*(H-20),rx=1.2+rnd()*3.0,ry=rx*(.55+rnd()*.45),pale=rnd()<.5;
+    x.fillStyle="rgba(96,80,58,.085)";x.beginPath();x.ellipse(px+1,py+1.3,rx,ry,0,0,TAU);x.fill();
+    x.fillStyle=pale?"rgba(244,234,208,.34)":"rgba(180,162,128,.34)";
+    x.beginPath();x.ellipse(px,py,rx,ry,(rnd()-.5)*1.2,0,TAU);x.fill();
+  }
+  // 小坑 / 细砂点（很淡）
+  for(let i=0;i<130;i++){
+    const px=rnd()*W,py=rnd()*H,r=.6+rnd()*1.1;
+    x.fillStyle=rnd()<.5?"rgba(120,100,72,.10)":"rgba(252,244,222,.13)";
+    x.beginPath();x.arc(px,py,r,0,TAU);x.fill();
+  }
+  // 落叶（少量、淡暖色，不抢眼）
+  const leafCols=["rgba(214,162,86,.32)","rgba(196,126,74,.30)","rgba(232,196,120,.32)","rgba(150,104,62,.26)"];
+  for(let i=0;i<8;i++){
+    const px=20+rnd()*(W-40),py=24+rnd()*(H-48),rot=rnd()*TAU,rx=3.8+rnd()*4.0,ry=rx*(.38+rnd()*.25);
+    x.save();x.translate(px,py);x.rotate(rot);x.fillStyle=leafCols[(rnd()*leafCols.length)|0];
+    x.beginPath();x.ellipse(0,0,rx,ry,0,0,TAU);x.fill();
+    x.strokeStyle="rgba(104,74,44,.24)";x.lineWidth=.8;x.beginPath();x.moveTo(-rx*.7,0);x.lineTo(rx*.7,0);x.stroke();x.restore();
+  }
+  // 小树枝（稀疏、很淡）
+  for(let i=0;i<3;i++){
+    const px=36+rnd()*(W-72),py=36+rnd()*(H-72),ang=rnd()*Math.PI,len=10+rnd()*15;
+    x.strokeStyle="rgba(106,84,56,.20)";x.lineWidth=1.2;x.lineCap="round";
+    x.beginPath();x.moveTo(px,py);x.lineTo(px+Math.cos(ang)*len,py+Math.sin(ang)*len);x.stroke();
+  }
+  const t=glTexFromCanvas(c);
+  const g=GL.gl;g.bindTexture(g.TEXTURE_2D,t);
+  g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_T,g.REPEAT);
+  g.texParameteri(g.TEXTURE_2D,g.TEXTURE_WRAP_S,g.CLAMP_TO_EDGE);
+  return t;
+}
 function makeSprite(w,h,fn,ax,ay){
   // 复用现有 Canvas 2D 绘制函数，在离屏画布上画出“基色”图（amb=1、FOG_T=0），作为 WebGL 纹理
   const c=document.createElement("canvas");c.width=w;c.height=h;
@@ -2097,7 +2190,7 @@ function drawObjectsGL(sky){
   g.uniform3f(L.shade,sh[0],sh[1],sh[2]);g.uniform3f(L.fog,fgN[0],fgN[1],fgN[2]);g.uniform1i(L.tex,0);
   g.activeTexture(g.TEXTURE0);
   const SPR=GL.SPR,RAWV=GL.raw,cap=GL.cap;
-  let ri=0;const sprites=[],solid=[],adds=[],names=[],depthOnly=[];
+  let ri=0;const sprites=[],solid=[],road=[],adds=[],names=[],depthOnly=[];
   const uv4=sp=>{const u=sp.u;return [[u[0],u[3]],[u[1],u[3]],[u[0],u[2]],[u[1],u[2]]];};   // 左上,右上,左下,右下（纹理已翻转：v3=顶）
   const wu=SPR.white.u,wuv=[(wu[0]+wu[1])*.5,(wu[2]+wu[3])*.5],UV0=[wuv,wuv,wuv,wuv];
   function pushQuad(pts,ds,uvs,fogT,r,gb,b,a,kind){
@@ -2112,19 +2205,19 @@ function drawObjectsGL(sky){
     if(kind===2)adds.push(cmd);else if(kind===3)solid.push(cmd);else sprites.push(cmd);
     ri+=60;
   }
-  function pushPoly(pts,fts,r,gb,b,a,kind){
-    // 任意顶点数多边形（扇形三角化），每个顶点独立深度和雾浓度；用于水面等深度几何
+  function pushPoly(pts,fts,r,gb,b,a,kind,uvs){
+    // 任意顶点数多边形（扇形三角化），每个顶点独立深度/雾/UV；用于水面、公路纹理等深度几何
     const n=pts.length;if(n<3)return;
     const need=(n-2)*30;if(ri+need>cap)return;
     const P=RAWV,o=ri;let k=o;const u0=UV0[0][0],v0=UV0[0][1];let df=0;
     for(let i=1;i<n-1;i++)for(const idx of [0,i,i+1]){
-      const q=pts[idx];
-      P[k++]=q.x;P[k++]=q.y;P[k++]=q.f;P[k++]=fts[idx];P[k++]=u0;P[k++]=v0;
+      const q=pts[idx],uv=uvs?uvs[idx]:null;
+      P[k++]=q.x;P[k++]=q.y;P[k++]=q.f;P[k++]=fts[idx];P[k++]=uv?uv[0]:u0;P[k++]=uv?uv[1]:v0;
       P[k++]=r;P[k++]=gb;P[k++]=b;P[k++]=a;
     }
     for(const q of pts)df+=q.f;
     const cmd={off:o,depth:df/n,n:need};
-    if(kind===2)adds.push(cmd);else if(kind===3)solid.push(cmd);else if(kind===4)depthOnly.push(cmd);else sprites.push(cmd);
+    if(kind===2)adds.push(cmd);else if(kind===3)solid.push(cmd);else if(kind===4)depthOnly.push(cmd);else if(kind===5)road.push(cmd);else sprites.push(cmd);
     ri+=need;
   }
   function sprite(sp,p,ax,ay,w,h,kx,ky,al,fogT,kind){
@@ -2202,27 +2295,29 @@ function drawObjectsGL(sky){
       pushPoly(pts,[fT,fT,fT,fT],.88,.96,.99,al,1);
     }
   }
-  // 公路：直接在 GL 深度层里绘制（路面颜色 + 写深度），不再走 2D drawRoad 的轮廓裁剪/透明淡出；
-  // 不会被背景地形盖住或截断，也能与水面、树、人物、长椅正确互相遮挡。
+  // 公路：在 GL 深度层里绘制（程序化路面纹理 + 写深度），有细砂砾/磨痕/落叶等细节，走起来看得出移动；
+  // 不被背景地形盖住或截断，也能与水面、树、人物、长椅正确互相遮挡。
   {
-    const ROAD_OFF=[-1,-.5,0,.5,1];
+    const ROAD_OFF=[-1,-.5,0,.5,1],RW=HALF+2,RW2=RW*2,TILE=300;
+    if(!GL.roadTex)GL.roadTex=glRoadTex();
     for(const [d0,d1] of GL.WSEGS)for(const sgn of [1,-1]){
       const zA=cam.z+sgn*d0,zB=cam.z+sgn*d1,zLo=Math.min(zA,zB),zHi=Math.max(zA,zB);
       const pLo=pathX(zLo),pHi=pathX(zHi);
-      const A=ROAD_OFF.map(k=>pLo+k*(HALF+2)),B=ROAD_OFF.map(k=>pHi+k*(HALF+2));
+      const A=ROAD_OFF.map(k=>pLo+k*RW),B=ROAD_OFF.map(k=>pHi+k*RW);
       for(let i=0;i<4;i++){
         const quad=[{x:B[i],z:zHi},{x:B[i+1],z:zHi},{x:A[i+1],z:zLo},{x:A[i],z:zLo}];
         const cp=clipRoadQuad(quad);if(cp.length<3)continue;
-        const pts=[],fts=[];
+        const pts=[],fts=[],uvs=[];
         for(const q of cp){
           const pr=projRaw(q.x,q.z);
           pts.push({x:pr.x,y:pr.y,f:Math.max(ROAD_NEAR,pr.f)});
           fts.push(clamp(pr.f/2200,0,1)*.92);
+          uvs.push([clamp((q.x-(pathX(q.z)-RW))/RW2,0,1),q.z/TILE]);
         }
         let minx=1e9,maxx=-1e9,miny=1e9,maxy=-1e9;
         for(const q of pts){if(q.x<minx)minx=q.x;if(q.x>maxx)maxx=q.x;if(q.y<miny)miny=q.y;if(q.y>maxy)maxy=q.y;}
         if(maxx<-20||minx>vw+20||maxy<-20||miny>vh+20)continue;
-        pushPoly(pts,fts,212/255,196/255,158/255,1,3);
+        pushPoly(pts,fts,1,1,1,1,5,uvs);
       }
     }
   }
@@ -2305,9 +2400,10 @@ function drawObjectsGL(sky){
       else if(t==="sign")sprite(SPR.sign,p,40,88,96,96,p.s,p.s,al,fogT,kind);
       else if(t==="pick")sprite(SPR.pick[o.k],p,32,34,64,64,p.s,p.s,al,fogT,kind);
       else if(t==="lamp"){
-        sprite(o.side<0?SPR.lampL:SPR.lampR,p,45,216,96,224,p.s,p.s,al,fogT,kind);
+        const dir=-o.side*(cs<0?-1:1);   // 与 2D 灯臂一致：朝路中心，背向时镜像
+        sprite(dir>0?SPR.lampL:SPR.lampR,p,45,216,96,224,p.s,p.s,al,fogT,kind);
         if(night>.2){
-          const hx=p.x+o.side*26*p.s,hy=p.y-200*p.s,R0=Math.min(300,110*p.s);
+          const hx=p.x+dir*26*p.s,hy=p.y-200*p.s,R0=Math.min(300,110*p.s);
           const ga=al*.6*night;
           pushQuad([{x:hx-R0,y:hy-R0},{x:hx+R0,y:hy-R0},{x:hx-R0,y:hy+R0},{x:hx+R0,y:hy+R0}],
                    [p.f,p.f,p.f,p.f],uv4(SPR.glow),0,1,.88,.59,ga,2);
@@ -2361,6 +2457,9 @@ function drawObjectsGL(sky){
   const dStart=fi;
   for(const c of depthOnly){const cn=c.n||60;FIN.set(RAWV.subarray(c.off,c.off+cn),fi);fi+=cn;}
   const dCount=fi-dStart;
+  const rStart=fi;
+  for(const c of road){const cn=c.n||60;FIN.set(RAWV.subarray(c.off,c.off+cn),fi);fi+=cn;}
+  const rCount=fi-rStart;
   const sStart=fi;
   for(const c of solid){const cn=c.n||60;FIN.set(RAWV.subarray(c.off,c.off+cn),fi);fi+=cn;}
   const sCount=fi-sStart;
@@ -2431,10 +2530,16 @@ function drawObjectsGL(sky){
   g.blendFunc(g.ONE,g.ONE_MINUS_SRC_ALPHA);
   g.depthMask(true);
   if(dCount){
-    // 先写地形/路面的深度（不出颜色），后续 solid/sprites/water 均受其遮挡
+    // 先写地形深度（不出颜色），后续路面/solid/sprites/water 均受其遮挡
     g.colorMask(false,false,false,false);
     g.drawArrays(g.TRIANGLES,dStart/10,dCount/10);
     g.colorMask(true,true,true,true);
+  }
+  if(rCount){
+    // 公路：带程序化路面纹理，不透明写深度
+    g.bindTexture(g.TEXTURE_2D,GL.roadTex);
+    g.drawArrays(g.TRIANGLES,rStart/10,rCount/10);
+    g.bindTexture(g.TEXTURE_2D,GL.atlas);
   }
   if(sCount)g.drawArrays(g.TRIANGLES,sStart/10,sCount/10);
   g.depthMask(false);
@@ -2459,7 +2564,7 @@ function drawObjectsGL(sky){
     g.enable(g.DEPTH_TEST);
   }
   g.depthMask(true);
-  GL.stats={solid:solid.length,sprites:sprites.length,adds:adds.length,names:lbls.length,water:waterQ,depth:depthOnly.length};
+  GL.stats={road:road.length,solid:solid.length,sprites:sprites.length,adds:adds.length,names:lbls.length,water:waterQ,depth:depthOnly.length};
 }
 function draw(){
   if(topView){glClearOnly();drawTop();return;}
