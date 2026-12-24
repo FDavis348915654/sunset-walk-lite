@@ -8,7 +8,7 @@
 <title>走到日落 · 第一人称散步</title>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#e8a97c;
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#1b2138;
     font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
     color:#3b3128;user-select:none;-webkit-user-select:none;touch-action:none;overscroll-behavior:none}
   #game{display:block;width:100%;height:100%;touch-action:none}
@@ -180,7 +180,7 @@
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
 <div id="vig"></div>
-<div id="ver">v1.3.7</div>
+<div id="ver">v1.3.9</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -221,7 +221,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.3.7</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.3.9</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -242,7 +242,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.3.7";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.3.9";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -455,6 +455,12 @@ function fogCol(s){return mix(mix(s.hor,s.mid,.22),shade([118,158,96],s.amb),.22
 function phaseName(t){
   if(t<.02||t>=.86)return"深夜";if(t<.12)return"清晨";if(t<.24)return"上午";
   if(t<.40)return"下午";if(t<.55)return"傍晚";if(t<.66)return"日落";if(t<.78)return"暮色";return"入夜";
+}
+function lampLevel(t){
+  // 路灯亮灯程度 0~1：入夜（.78 起）渐亮、深夜全亮；清晨（.02 起）彻底熄灭，避免天亮后地平线还挂着一排黄色光晕。
+  if(t>=.78)return clamp((t-.78)/.07,0,1);
+  if(t<.03)return t<=.02?clamp((.02-t)/.02,0,1):0;
+  return 0;
 }
 const SUN_AZ=.12, MOON_AZ=-.5;
 
@@ -1006,9 +1012,11 @@ function leafSpawn(l){
 }
 
 function drawSky(sky){
+  // 天空必须铺满整张画布：渐变到地平线后保持 sky.hor 色延续到底；
+  // 否则地形轮廓与天空之间一旦有缝，就会透出网页 body 背景色（#e8a97c 橙色块）。
   const g=ctx.createLinearGradient(0,0,0,horizon+10);
   g.addColorStop(0,rgb(sky.top));g.addColorStop(.55,rgb(sky.mid));g.addColorStop(1,rgb(sky.hor));
-  ctx.fillStyle=g;ctx.fillRect(0,0,vw,horizon+12);
+  ctx.fillStyle=g;ctx.fillRect(0,0,vw,vh);
   // 星星
   if(sky.night>.15){
     for(const st of STARS){const d=st.az-cam.yaw;if(Math.abs(d)>1.3)continue;
@@ -1271,7 +1279,7 @@ function drawObjects(sky){
     ctx.globalAlpha=it.al;
     if(o.t==="tree")drawTree(o,p,s,night,amb);
     else if(o.t==="flower")drawFlower(o,p,s,amb);
-    else if(o.t==="lamp")drawLamp(o,p,s,night,amb,-o.side*(cs<0?-1:1));
+    else if(o.t==="lamp")drawLamp(o,p,s,lampLevel(clock),amb,-o.side*(cs<0?-1:1));
     else if(o.t==="bf")drawBenchFace(o,amb);
     else if(o.t==="benchShadow")drawBenchShadow(o,p,s,night);
     else if(o.t==="pick")drawPick(o,p,s,night);
@@ -1857,15 +1865,17 @@ function drawTop(){
   if(night>0){ctx.fillStyle="rgba(14,24,60,"+(.34*night).toFixed(3)+")";ctx.fillRect(0,0,vw,vh);}
   // 第二遍：夜灯光晕
   setT();
-  if(night>.12){
+  const ln=lampLevel(clock);
+  if(ln>.02){
     ctx.globalCompositeOperation="lighter";
     for(let tz=tz0;tz<=tz1;tz++)for(let tx=tx0;tx<=tx1;tx++)for(const o of getChunk2(tx,tz).objs){
       if(o.t!=="lamp"||o.x<x0||o.x>x1||o.z<z0||o.z>z1)continue;
-      const lz=o.z+172*EO;
-      ellc(o.x,lz,150,"rgba(255,196,110,"+(.10*night).toFixed(3)+")");
-      ellc(o.x,lz,78,"rgba(255,210,130,"+(.16*night).toFixed(3)+")");
-      ellc(o.x,lz,30,"rgba(255,232,176,"+(.30*night).toFixed(3)+")");
-      ellc(o.x,lz,8,"rgba(255,248,214,"+(.95*night).toFixed(3)+")");
+      // 灯光从伸向路面的灯头发出（灯臂长 22），而不是从灯杆顶
+      const hx=o.x-o.side*22,lz=o.z+172*EO;
+      ellc(hx,lz,150,"rgba(255,196,110,"+(.10*ln).toFixed(3)+")");
+      ellc(hx,lz,78,"rgba(255,210,130,"+(.16*ln).toFixed(3)+")");
+      ellc(hx,lz,30,"rgba(255,232,176,"+(.30*ln).toFixed(3)+")");
+      ellc(hx,lz,8,"rgba(255,248,214,"+(.95*ln).toFixed(3)+")");
     }
     ctx.globalCompositeOperation="source-over";
   }
@@ -2402,9 +2412,10 @@ function drawObjectsGL(sky){
       else if(t==="lamp"){
         const dir=-o.side*(cs<0?-1:1);   // 与 2D 灯臂一致：朝路中心，背向时镜像
         sprite(dir>0?SPR.lampL:SPR.lampR,p,45,216,96,224,p.s,p.s,al,fogT,kind);
-        if(night>.2){
+        const ln=lampLevel(clock);
+        if(ln>.02){
           const hx=p.x+dir*26*p.s,hy=p.y-200*p.s,R0=Math.min(300,110*p.s);
-          const ga=al*.6*night;
+          const ga=al*.6*ln;
           pushQuad([{x:hx-R0,y:hy-R0},{x:hx+R0,y:hy-R0},{x:hx-R0,y:hy+R0},{x:hx+R0,y:hy+R0}],
                    [p.f,p.f,p.f,p.f],uv4(SPR.glow),0,1,.88,.59,ga,2);
         }
@@ -2572,7 +2583,9 @@ function draw(){
   const sky=curSky;
   camGroundY=groundH(cam.x,cam.z);
   computeSil();
-  drawSky(sky);drawClouds(sky);drawSun(sky);drawMountains(sky);drawBirds(sky);
+  // 天空层顺序：天空 → 太阳/光晕 → 云 → 远山 → 飞鸟。
+  // 云必须画在太阳之后：日落时云从太阳前方掠过、半透明地挡住太阳与光晕，而不是被太阳压在上面。
+  drawSky(sky);drawSun(sky);drawClouds(sky);drawMountains(sky);drawBirds(sky);
   drawGround(sky);
   ctx.save();terrainClipPath();ctx.clip();
   if(!GL.ok){drawRoad(sky);drawWater(sky);}drawFog(sky);
