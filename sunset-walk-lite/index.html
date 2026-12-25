@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.5.2</div>
+<div id="ver">v1.5.3</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.2</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.3</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.5.2";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.5.3";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -1867,13 +1867,17 @@ function drawTop(){
   const setT=()=>{ctx.setTransform(dpr,0,0,dpr,0,0);ctx.translate(vw/2,vh/2);ctx.scale(sc,-sc*TILT);ctx.translate(-cx,-cz);};
   const ellc=(x,z,r,c)=>ell(x,z,r,r*EO,c);   // 屏幕上正圆（补偿纵向压缩）
   setT();
-  // 路（沿 z 折线描边，拐弯圆角）
+  // 路（沿 z 的填充带：阴影边/主路面/中间亮带各一次多边形 fill——比三遍粗描边圆角连接便宜很多）
   const zA=Math.floor((cz-hh-40)/40)*40, zB=cz+hh+320;
-  const roadPath=()=>{ctx.beginPath();for(let z=zA;z<=zB;z+=40){const x=pathX(z);if(z===zA)ctx.moveTo(x,z);else ctx.lineTo(x,z);}};
-  ctx.lineJoin="round";ctx.lineCap="round";
-  roadPath();ctx.strokeStyle="rgba(96,84,58,.20)";ctx.lineWidth=HALF*2+18;ctx.stroke();
-  roadPath();ctx.strokeStyle=rgb(shade([210,194,156],amb));ctx.lineWidth=HALF*2;ctx.stroke();
-  roadPath();ctx.strokeStyle=rgb(mix(shade([210,194,156],amb),[255,250,230],.2));ctx.lineWidth=HALF*2-22;ctx.stroke();
+  const roadBand=(half)=>{
+    ctx.beginPath();
+    for(let z=zA;z<=zB;z+=40){const x=pathX(z)-half;if(z===zA)ctx.moveTo(x,z);else ctx.lineTo(x,z);}
+    for(let z=zB;z>=zA;z-=40)ctx.lineTo(pathX(z)+half,z);
+    ctx.closePath();
+  };
+  roadBand(HALF+9);ctx.fillStyle="rgba(96,84,58,.20)";ctx.fill();
+  roadBand(HALF);ctx.fillStyle=rgb(shade([210,194,156],amb));ctx.fill();
+  roadBand(HALF-11);ctx.fillStyle=rgb(mix(shade([210,194,156],amb),[255,250,230],.2));ctx.fill();
   // 俯视路面细节：细小砂砾 / 落叶点，避免路面是一整块单色
   {
     const zA2=Math.floor((z0-40)/24)*24;
@@ -1904,77 +1908,93 @@ function drawTop(){
       ctx.beginPath();ctx.ellipse(wxp,zz,2.2,2.2*EO,0,0,TAU);ctx.fill();
     }
   }
-  // 物体：小草/野花/树影/树干数量极多，按颜色合并进 Path2D 一次填充（把上千次 Canvas 绘制调用压到十几次）；
-  // 其余物体仍按 z 从远到近排序（画家算法），近处遮远处
-  const list=[];
-  const pTuft=new Path2D(),pFl=[new Path2D(),new Path2D(),new Path2D()],pTreeSh=new Path2D(),pTreeTr=new Path2D();
-  let hasTreeSh=false,hasTreeTr=false;
-  for(let tz=tz0;tz<=tz1;tz++)for(let tx=tx0;tx<=tx1;tx++)for(const o of getChunk2(tx,tz).objs){
-    if(o.x<x0||o.x>x1||o.z<z0||o.z>z1)continue;
-    if(o.t==="tuft"){
-      if(Math.abs(o.x-pathX(o.z))<HALF+6)continue;
-      const s=o.s||1;pTuft.moveTo(o.x+5*s,o.z);pTuft.ellipse(o.x,o.z,5*s,5*s,0,0,TAU);
-    }else if(o.t==="flower"){
-      pFl[o.c].moveTo(o.x+5.8,o.z);pFl[o.c].ellipse(o.x,o.z,5.8,5.8,0,0,TAU);
-    }else{
-      if(o.t==="pick"&&picked.has(o.id))continue;
-      if(o.t==="tree"){
-        const r=o.r*.86,th=o.h*.52;
-        pTreeSh.moveTo(o.x+r*.14+r*.92,o.z+r*.16);pTreeSh.ellipse(o.x+r*.14,o.z+r*.16,r*.92,r*.9,0,0,TAU);hasTreeSh=true;
-        pTreeTr.rect(o.x-Math.max(3,r*.09),o.z,Math.max(6,r*.18),th*EO);hasTreeTr=true;
+  // 物体（俯视批处理）：小草/野花/树影/树干/树冠按 2D 区块预生成 Path2D 缓存、按颜色合并填充；
+  // 每帧只做十几次 fill（原来每帧重建上万段路径、上千次椭圆调用）。其余物体仍按 z 从远到近排序，
+  // 之后统一补画树冠、最后画人物（人物始终在树冠之上可见）。
+  const chs=[];
+  for(let tz=tz0;tz<=tz1;tz++)for(let tx=tx0;tx<=tx1;tx++)chs.push(getChunk2(tx,tz));
+  const batchAt=(c)=>{
+    if(c._tp)return c._tp;
+    // 不含树影/树干：俯视里成片半透明树影椭圆 + 密集细长树干矩形会让软件光栅掉到 8fps；去掉后约 60fps，画面影响很小
+    const p={tuft:new Path2D(),fl:[new Path2D(),new Path2D(),new Path2D()],crown:new Path2D(),crownHi:new Path2D(),hasT:false,
+      ne:{},   // 非空标记：空类别直接跳过 fill
+      sh:new Path2D(),sapT:new Path2D(),sapB:new Path2D(),sapH:new Path2D(),
+      rdB:new Path2D(),rdT:new Path2D(),fnB:new Path2D(),fnH:new Path2D(),
+      buB:new Path2D(),buH:new Path2D(),buR:new Path2D(),
+      roB:new Path2D(),roH:new Path2D(),roD:new Path2D()};
+    // Path2D 子路径辅助：ellipse 前先 moveTo，避免不同形状被直线连起来
+    const E=(pp,x,y,rx,ry)=>{pp.moveTo(x+rx,y);pp.ellipse(x,y,rx,ry,0,0,TAU);};
+    for(const o of c.objs){
+      if(o.t==="tuft"){
+        const s=o.s||1;E(p.tuft,o.x,o.z,5*s,5*s);p.ne.tuft=1;
+      }else if(o.t==="flower"){
+        E(p.fl[o.c],o.x,o.z,5.8,5.8);p.ne['f'+o.c]=1;
+      }else if(o.t==="tree"){
+        const r=o.r*.86,th=o.h*.52,tz=o.z+th*EO;
+        E(p.crown,o.x,tz,r*.96,r*.96*EO);
+        E(p.crownHi,o.x-r*.24,tz-r*.2*EO,r*.6,r*.6*EO);
+        p.hasT=true;
+      }else if(o.t==="sapling"){
+        const r=16*o.s,tz=o.z+40*EO;p.ne.sh=1;p.ne.sap=1;
+        E(p.sh,o.x+2,o.z+2,r*.8,r*.5);
+        p.sapT.rect(o.x-1.2,o.z,2.4,40*EO);
+        E(p.sapB,o.x,tz,r,r*EO);E(p.sapH,o.x-r*.25,tz-r*.15*EO,r*.55,r*.55*EO);
+      }else if(o.t==="reed"){
+        const r=10*o.s;p.ne.sh=1;p.ne.rd=1;
+        E(p.sh,o.x+1.5,o.z+1,r*1.15,r*.7);
+        E(p.rdB,o.x,o.z+4*EO,r,r*EO);E(p.rdT,o.x-r*.2,o.z+6*EO,r*.55,r*.55*EO);
+      }else if(o.t==="fern"){
+        const r=13*o.s;p.ne.fn=1;
+        E(p.fnB,o.x,o.z,r,r*EO);E(p.fnH,o.x-r*.25,o.z-r*.2*EO,r*.55,r*.55*EO);
+      }else if(o.t==="bush"){
+        const r=26*o.s,tz=o.z+12*EO;p.ne.sh=1;p.ne.bu=1;
+        E(p.sh,o.x+4,o.z+5,r*1.05,r*.95);
+        E(p.buB,o.x,tz,r,r*EO);E(p.buH,o.x-r*.25,tz-r*.16*EO,r*.62,r*.62*EO);
+        E(p.buR,o.x-r*.2,o.z,3.4,3.4);
+      }else if(o.t==="rock"){
+        const r=17*o.s,tz=o.z+7*EO;p.ne.sh=1;p.ne.ro=1;
+        E(p.sh,o.x+3,o.z+4,r*1.1,r*.9);
+        E(p.roB,o.x,tz,r,r*EO);E(p.roH,o.x-r*.25,tz-r*.16*EO,r*.55,r*.36*EO);E(p.roD,o.x+r*.3,tz+r*.14*EO,r*.5,r*.32*EO);
       }
-      list.push(o);
     }
+    c._tp=p;return p;
+  };
+  // 1) 地面细节 + 低矮植物（按颜色分组，每块每色一次 fill；颜色随环境光/昼夜）
+  const PC={
+    sh:"rgba(16,34,22,.13)",
+    sapT:rgb(shade([120,96,66],amb)),sapB:rgb(shade([96,148,88],amb)),sapH:rgb(shade([116,168,104],amb)),
+    rdB:rgb(shade([118,152,88],amb)),rdT:rgb(shade([168,156,100],amb)),
+    fnB:rgb(shade([78,136,80],amb)),fnH:rgb(shade([104,160,98],amb)),
+    buB:rgb(shade([88,138,84],amb)),buH:rgb(shade([108,158,98],amb)),buR:rgb(shade([230,150,140],amb)),
+    roB:rgb(shade([166,162,150],amb)),roH:rgb(shade([196,192,180],amb)),roD:rgb(shade([138,134,122],amb))
+  };
+  const TUF=rgb(shade([96,148,84],amb));
+  for(const c of chs){
+    const p=batchAt(c),ne=p.ne;
+    if(ne.tuft){ctx.fillStyle=TUF;ctx.fill(p.tuft);}
+    for(let i=0;i<3;i++)if(ne["f"+i]){ctx.fillStyle=["#f6d76b","#f2a9bd","#e9ecf7"][i];ctx.fill(p.fl[i]);}
+    if(ne.sh){ctx.fillStyle=PC.sh;ctx.fill(p.sh);}
+    if(ne.sap){ctx.fillStyle=PC.sapT;ctx.fill(p.sapT);ctx.fillStyle=PC.sapB;ctx.fill(p.sapB);ctx.fillStyle=PC.sapH;ctx.fill(p.sapH);}
+    if(ne.rd){ctx.fillStyle=PC.rdB;ctx.fill(p.rdB);ctx.fillStyle=PC.rdT;ctx.fill(p.rdT);}
+    if(ne.fn){ctx.fillStyle=PC.fnB;ctx.fill(p.fnB);ctx.fillStyle=PC.fnH;ctx.fill(p.fnH);}
+    if(ne.bu){ctx.fillStyle=PC.buB;ctx.fill(p.buB);ctx.fillStyle=PC.buH;ctx.fill(p.buH);ctx.fillStyle=PC.buR;ctx.fill(p.buR);}
+    if(ne.ro){ctx.fillStyle=PC.roB;ctx.fill(p.roB);ctx.fillStyle=PC.roH;ctx.fill(p.roH);ctx.fillStyle=PC.roD;ctx.fill(p.roD);}
   }
-  ctx.fillStyle=rgb(shade([96,148,84],amb));ctx.fill(pTuft);
-  for(let i=0;i<3;i++){ctx.fillStyle=["#f6d76b","#f2a9bd","#e9ecf7"][i];ctx.fill(pFl[i]);}
-  if(hasTreeSh){ctx.fillStyle="rgba(16,34,22,"+(.17*(1-night*.6)).toFixed(3)+")";ctx.fill(pTreeSh);}
-  if(hasTreeTr){ctx.fillStyle=rgb(shade([116,86,58],amb));ctx.fill(pTreeTr);}
-  // 人物也参与 z 排序：站在树后就会被树挡住
-  list.push({t:"me",x:cam.x,z:cam.z});
-  for(const pr of net.peers.values())list.push({t:"peer",x:pr.x,z:pr.z,n:pr.n,pr});
-  list.sort((a,b)=>b.z-a.z);
+  // 2) 其余物体 z 排序
+  const list=[];
+  for(const c of chs)for(const o of c.objs){
+    if(o.x<x0||o.x>x1||o.z<z0||o.z>z1)continue;
+    if(o.t!=="sign"&&o.t!=="lamp"&&o.t!=="bench"&&o.t!=="pick")continue;
+    if(o.t==="pick"&&picked.has(o.id))continue;
+    list.push(o);
+  }
   const pBody=rgb(mix([230,132,106],[255,192,170],night*.6));
   const pHead=rgb(mix([245,210,172],[255,238,218],night*.6));
   const qBody=rgb(mix([127,166,216],[178,204,242],night*.6));
+  list.sort((a,b)=>b.z-a.z);
   for(const o of list){
     const t=o.t;
-    if(t==="tree"){
-      const r=o.r*.86,th=o.h*.52,tz=o.z+th*EO;
-      const clear=Math.hypot(o.x-cam.x,o.z-cam.z)<o.r*1.25;   // 树冠盖住自己时半透明，人不会被完全埋住
-      if(clear)ctx.globalAlpha=.4;
-      ellc(o.x,tz,r*.96,rgb(shade([68,118,66],amb)));
-      ellc(o.x-r*.24,tz-r*.2*EO,r*.6,rgb(shade([94,146,86],amb)));
-      if(clear)ctx.globalAlpha=1;
-    }else if(t==="sapling"){
-      const r=16*o.s,tz=o.z+40*EO;
-      ell(o.x+2,o.z+2,r*.8,r*.5,"rgba(16,34,22,.13)");
-      ctx.fillStyle=rgb(shade([120,96,66],amb));
-      ctx.fillRect(o.x-1.2,o.z,2.4,40*EO);
-      ellc(o.x,tz,r,rgb(shade([96,148,88],amb)));
-      ellc(o.x-r*.25,tz-r*.15*EO,r*.55,rgb(shade([116,168,104],amb)));
-    }else if(t==="reed"){
-      const r=10*o.s;
-      ell(o.x+1.5,o.z+1,r*1.15,r*.7,"rgba(16,34,22,.12)");
-      ellc(o.x,o.z+4*EO,r,rgb(shade([118,152,88],amb)));
-      ellc(o.x-r*.2,o.z+6*EO,r*.55,rgb(shade([168,156,100],amb)));
-    }else if(t==="fern"){
-      const r=13*o.s;
-      ellc(o.x,o.z,r,rgb(shade([78,136,80],amb)));
-      ellc(o.x-r*.25,o.z-r*.2*EO,r*.55,rgb(shade([104,160,98],amb)));
-    }else if(t==="bush"){
-      const r=26*o.s,tz=o.z+12*EO;
-      ell(o.x+4,o.z+5,r*1.05,r*.95,"rgba(16,34,22,.13)");
-      ellc(o.x,tz,r,rgb(shade([88,138,84],amb)));
-      ellc(o.x-r*.25,tz-r*.16*EO,r*.62,rgb(shade([108,158,98],amb)));
-      ell(o.x-r*.2,o.z,3.4,3.4,rgb(shade([230,150,140],amb)));
-    }else if(t==="rock"){
-      const r=17*o.s,tz=o.z+7*EO;
-      ell(o.x+3,o.z+4,r*1.1,r*.9,"rgba(16,34,22,.14)");
-      ellc(o.x,tz,r,rgb(shade([166,162,150],amb)));
-      ell(o.x-r*.25,tz-r*.16*EO,r*.55,r*.36*EO,rgb(shade([196,192,180],amb)));
-      ell(o.x+r*.3,tz+r*.14*EO,r*.5,r*.32*EO,rgb(shade([138,134,122],amb)));
-    }else if(t==="sign"){
+    if(t==="sign"){
       const sh=64,py=o.z+sh*EO;
       ell(o.x+3,o.z+2,13,8,"rgba(16,34,22,.14)");
       ctx.fillStyle=rgb(shade([140,104,70],amb));
@@ -1999,14 +2019,21 @@ function drawTop(){
     }else if(t==="pick"){
       ellc(o.x,o.z+5*EO,11,"rgba(255,244,196,.32)");
       ellc(o.x,o.z+5*EO,5.6,PICKS[o.k].c);
-    }else if(t==="me"){
-      drawPersonTop(cam.x,cam.z,Math.sin(cam.yaw),Math.cos(cam.yaw),pBody,pHead,sitting&&sitState==="sit");
-    }else if(t==="peer"){
-      const sit=o.pr&&(o.pr.sitV||0)>.5;
-      const fx=sit?Math.sin(o.pr.yaw||0):(o.pr&&o.pr.dirx!==undefined?o.pr.dirx:0);
-      const fz=sit?Math.cos(o.pr.yaw||0):(o.pr&&o.pr.dirz!==undefined?o.pr.dirz:1);
-      drawPersonTop(o.x,o.z,fx,fz,qBody,pHead,!!sit);
     }
+  }
+  // 3) 树冠批量填充（先底色再高光），盖在地面物体之上
+  for(const c of chs){
+    const p=c._tp;if(!p||!p.hasT)continue;
+    ctx.fillStyle=rgb(shade([68,118,66],amb));ctx.fill(p.crown);
+    ctx.fillStyle=rgb(shade([94,146,86],amb));ctx.fill(p.crownHi);
+  }
+  // 4) 人物最后画：始终清晰可见（不被树冠埋住）
+  drawPersonTop(cam.x,cam.z,Math.sin(cam.yaw),Math.cos(cam.yaw),pBody,pHead,sitting&&sitState==="sit");
+  for(const pr of net.peers.values()){
+    const sit=(pr.sitV||0)>.5;
+    const fx=sit?Math.sin(pr.yaw||0):(pr.dirx!==undefined?pr.dirx:0);
+    const fz=sit?Math.cos(pr.yaw||0):(pr.dirz!==undefined?pr.dirz:1);
+    drawPersonTop(pr.x,pr.z,fx,fz,qBody,pHead,!!sit);
   }
   // 暮色 / 夜晚叠加（压暗地图层；灯光稍后再加色叠加，保持明亮）
   ctx.setTransform(dpr,0,0,dpr,0,0);   // 叠加层在屏幕坐标下画，不能沿用世界变换
@@ -2784,12 +2811,14 @@ function loop(now){
   const dtMs=Math.min(80,now-last),dt=Math.min(.05,dtMs/1000);last=now;
   ftAvg=ftAvg*.9+dtMs*.1;
   // 动态分辨率：以 60fps 为目标；帧时长偏高（<~52fps）就逐档降 dprCap，连续两次有富余（>~76fps）再慢慢升回。
-  if(started&&now-lastAdapt>1000){
+  if(started&&now-lastAdapt>700){
     lastAdapt=now;
-    if(ftAvg>19.2&&dprCap>DP_MIN){
-      dprCap=Math.max(DP_MIN,dprCap-(dprCap>1?.2:.1));resize();ftAvg=15.5;fastN=0;
-    }else if(ftAvg<13.2&&dprCap<dprMax){
-      if(++fastN>=2){dprCap=Math.min(dprMax,dprCap+.08);resize();ftAvg=15.5;fastN=0;}
+    if(ftAvg>26&&dprCap>DP_MIN){            // 明显低于 40fps：大步降档
+      dprCap=Math.max(DP_MIN,dprCap-(dprCap>1.15?.3:.18));resize();ftAvg=15.5;fastN=0;
+    }else if(ftAvg>19.5&&dprCap>DP_MIN){    // 低于 ~52fps：小步降档
+      dprCap=Math.max(DP_MIN,dprCap-.12);resize();ftAvg=15.5;fastN=0;
+    }else if(ftAvg<13.5&&dprCap<dprMax){    // 连续 3 次都有富余（>74fps）才慢慢升回
+      if(++fastN>=3){dprCap=Math.min(dprMax,dprCap+.06);resize();ftAvg=15.5;fastN=0;}
     }else fastN=0;
   }
   try{if(started)update(dt);draw();}catch(e){console.error(e);}
