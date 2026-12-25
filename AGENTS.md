@@ -6,7 +6,7 @@
 ## 0. 一句话现状
 
 《走到日落》第一人称散步模拟器：单文件前端（`sunset-walk-lite/index.html`，约 13 万字符）+ 零依赖 Node 联机服务（`sunset-walk-lite/server.js`）。
-当前版本 **v1.5.1**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
+当前版本 **v1.5.2**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
 
 **用户约定（必须遵守）**
 - 每次改动都要：**递增版本号**（`#ver` 文本 + `const VER` + 出发界面 `#veilVer` 同步改，每次 +0.0.1），并直接发布线上。
@@ -154,6 +154,7 @@
 - v1.3.1：溪谷深度网格横断面从 9 列加密为 25 列（河槽附近 4~9 单位），修水面被矩形色块遮挡。
 - v1.3.2：横屏/桌面 FOV 优化（原来 `1.6-.22*ar` 越宽越窄；现在横屏按纵向 ≥63° 反推，16:9 约 95°、手机横屏约 106°，竖屏不变）。
 - v1.4.9 / v1.5.0 服务器：`ROOM_MAX=8`，房间满员不再拒绝，而是自动溢出到同系列新房间（`baseRoom` 满 → `baseRoom-2` → `-3`…，房间名后缀截到 24 字符；`welcome` 带实际 `room`；各房间广播互相隔离）。实测 19 人分到 8/8/3 且跨房收不到消息。
+- v1.5.2：① 路面平整：`hillsH` 放缓纵向起伏（66*sin(z*.0013+.6)+26*sin(z*.0022+2.1)+16*sin(x*.0019+z*.0009+.9)+6*sin(z*.0042+x*.0031+1.3)，原 80/.0016、40/.0031、20、14/.0089），沿路坡度 p50 6.3→3.1°、p90 14.7→7.1°、>8° 路段 36.9→5.1%；`groundH` 末尾加路面横向找平：off=x-pathX(z)，右肩 flat=HALF+68(124)/blend30，左肩（靠溪）flat=HALF+4(60)/blend22，`lerp(hillsH(pathX(z),z),h,smoothstep)`，路宽 ±50 横高差=0，左肩保留溪谷；② 长椅只放平地：`roadObjsFor` 里 bench 在区块内 `zC+12+i*5.6 (i<40)` 依次原侧/另一侧试位，四角 `(±36,±14)` 的 `groundH` 极差 ≤1.7，找不到则不放；统计 60 块→50 把（43 右/7 左、10 块跳过），最大极差 1.69；③ 天空随俯仰：云/星/鸟的高度偏移由 `*horizon*1.05` 改为固定 `vh*.47*1.05`，抬头时与地平线等量下移（原按 horizon 比例只下移一部分，相对地平线上漂）；月亮/太阳原为固定偏移不变。
 - v1.5.1：坐姿剪影重画（用户反馈“像站着/不像坐”）——`drawPeer(pose.sit)`：躯干坐低（16.6×22，顶 SEAT+22）、头中心 SEAT+28 / 发冠顶≈52.5*s（比站姿 58.5*s 明显矮一截）、屈膝双膝为裤色圆团（膝 y-12*s，小腿内收垂地至 y-1.7*s + 鞋）、双臂肩→肘在外侧再向内把肤色手放腿上；`peerHeadH=55.5-5.5*sitV`；俯视 seated 同步降低（腿 11EO、身 14EO、头 30/36EO）；GL 坐姿深度偏移保持 f-19.5*sitV。
 - v1.5.0：坐下姿态与长椅整体重做——① 长椅尺寸：`BENCH_BOXES` 座面顶 28→14（腿 0..8、板 8..14、靠背 34..44 / 20..30、立柱 8..44、扶手 30..34），`benchPush/benchGL` 阴影 `ry` 28→18，`drawBenchTop` 俯视同步（背板 14..44、座板 14、立柱 14..42），座高≈人物腿长(14)/身高(58.5)的 24% 正常比例；② 坐姿 `drawPeer(pose.sit)` 重写：复用站/走同一套尺寸配色（躯干 17×27、头 r7.5、腿宽 5、臂 4.2、同裤/鞋/肤/发色），`SEAT=14` 臀坐椅面、小腿 (SEAT+2.5)→0 垂地、躯干底坐实在 SEAT 上、双臂垂腿侧、头顶≈59.5*s 与站姿 58.5*s 基本等高；`peerHeadH=55.5+4*sitV`；③ GL 坐姿 sprite 深度 `f-19.5*sitV`（原 f-2），整人盖在长椅面前，避免座板/靠背横板把坐姿切成两截（背面/正面/侧面/俯视验证完整）；④ 俯视 `drawPersonTop(seated)` 高度按座面 14 调低（腿 13EO、身 16EO、头 33/39EO）。
 - v1.4.8：① 设置记忆：`sunset_set` 存 `{muted,paused,topView}`，`toggleSound/togglePause/toggleView` 调 `saveSettings()`，启动时 `settings` 读取后赋给 `muted/topView` 并 `paused=settings.paused`，`syncSettingsUI()` 同步按钮图标；`audioInit` 的 master 增益也按 `muted?0:.62`。② 出生点随机：`#bStart` 点击时 `z0=16+rnd*144`、`x=pathX(z0)+(rnd*2-1)*30`、`yaw=atan2(pathX(z0+140)-pathX(z0),140)`，重置 `camGroundY/eyeH/bob`，避免同房间多人叠在同一点。

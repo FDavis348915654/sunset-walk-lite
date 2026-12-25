@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.5.1</div>
+<div id="ver">v1.5.2</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.1</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.2</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.5.1";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.5.2";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -283,8 +283,10 @@ function creekSurf(z){
   return 64 - z*.034 - 3.5*Math.sin(z*.0042+.8);
 }
 function hillsH(x,z){
-  // 基础丘陵地形：某些路段上坡、某些路段下坡，横向也有轻微起伏（世界单位，36/米）
-  return 80*Math.sin(z*.0016+.6)+40*Math.sin(z*.0031+2.1)+20*Math.sin(x*.0019+z*.0009+.9)+14*Math.sin(z*.0089+x*.0031+1.3);
+  // 基础丘陵地形（世界单位，36/米）：放缓纵向起伏——主波长拉长、高频幅度减小，
+  // 沿路坡度 p50≈3°、p90≈7°、很少超过 8°（原来 p90≈15°、37% 路段>8°，走起来太陡）；
+  // 横向在路面带内由 groundH 进一步找平，路外仍是自然丘陵。
+  return 66*Math.sin(z*.0013+.6)+26*Math.sin(z*.0022+2.1)+16*Math.sin(x*.0019+z*.0009+.9)+6*Math.sin(z*.0042+x*.0031+1.3);
 }
 function groundH(x,z){
   let h=hillsH(x,z);
@@ -316,6 +318,16 @@ function groundH(x,z){
       const st=Math.min(42,reach*.45);
       const k=clamp((ad-st)/(reach-st),0,1),e=k*k*(3-2*k);
       h=lerp(v,h,e);
+    }
+  }
+  // 路面横向找平：路面与右肩（远离溪一侧）削平到道路中心高度，消除“左右侧斜”的路面；
+  // 左肩只平到路缘外一点，保留靠溪的谷岸；外侧再平滑过渡回自然丘陵。
+  {
+    const px=pathX(z),off=x-px,a=off<0?-off:off;
+    const flat=off<0?HALF+4:HALF+68,blend=off<0?22:30;
+    if(a<flat+blend){
+      const t=clamp((a-flat)/blend,0,1),k=t*t*(3-2*t);
+      h=lerp(hillsH(px,z),h,k);
     }
   }
   return h;
@@ -355,8 +367,24 @@ function roadObjsFor(cz){
   const out=[],rnd=mulberry(cz*7919+1013);
   if(((cz%6)+6)%6===0){const z=cz*CH+CH*.5,side=(Math.floor(cz/6)%2===0)?-1:1;
     out.push({t:"lamp",x:pathX(z)+side*105,z,side,seed:0});}
-  if(((cz%10)+10)%10===5){const z=cz*CH+CH*.4,side=(Math.floor(cz/10)%2===0)?1:-1;
-    out.push({t:"bench",x:pathX(z)+side*84,z,side,a:side>0?-Math.PI/2:Math.PI/2,seed:0});}
+  if(((cz%10)+10)%10===5){
+    // 长椅只摆在平缓处（不放陡坡/侧斜坡）：在区块内沿路搜索（先原侧再另一侧），
+    // 要求椅子四角高差 ≤ 1.7（约 1.5° 内）；找不到平地这块就不放椅子，宁可少一把也不放斜的。
+    const zC=cz*CH,side0=(Math.floor(cz/10)%2===0)?1:-1,sides=side0>0?[1,-1]:[-1,1];
+    let best=null;
+    for(let i=0;i<40&&!best;i++){
+      const z=zC+12+i*5.6,px=pathX(z);
+      for(const sd of sides){
+        const x=px+sd*84;
+        let mn=1e9,mx=-1e9;
+        for(const dx of [-36,36])for(const dz of [-14,14]){
+          const hh=groundH(x+dx,z+dz);if(hh<mn)mn=hh;if(hh>mx)mx=hh;
+        }
+        if(mx-mn<=1.7){best={z,x,side:sd};break;}
+      }
+    }
+    if(best)out.push({t:"bench",x:best.x,z:best.z,side:best.side,a:best.side>0?-Math.PI/2:Math.PI/2,seed:0});
+  }
   if(((cz%12)+12)%12===4){const z=cz*CH+CH*.55,side=(Math.floor(cz/12)%2===0)?-1:1;
     out.push({t:"sign",x:pathX(z)+side*72,z,side,seed:0});}
   if(rnd()<.26){const z=cz*CH+rnd()*CH,side=rnd()<.5?-1:1,k=Math.floor(rnd()*PICKS.length);
@@ -1066,7 +1094,7 @@ function drawSky(sky){
   // 星星
   if(sky.night>.15){
     for(const st of STARS){const d=st.az-cam.yaw;if(Math.abs(d)>1.3)continue;
-      const x=vw/2+Math.tan(d)*focal,y=horizon-st.y*(horizon*1.05);
+      const x=vw/2+Math.tan(d)*focal,y=horizon-st.y*(vh*.47*1.05);   // 固定天空高度：与地平线一起上下移动（抬头时不会相对上移）
       const a=(.35+.65*Math.abs(Math.sin(anim*1.4+st.p)))*sky.night;
       if(x<0||x>vw||y<0)continue;
       ell(x,y,st.s*.9,st.s*.9,"rgba(255,248,225,"+a.toFixed(2)+")");}
@@ -1088,7 +1116,7 @@ function drawClouds(sky){
   for(const c of CLOUDS){
     const az=c.az+anim*.003*c.sp,d=az-cam.yaw;
     if(Math.abs(d)>1.2)continue;
-    const x=vw/2+Math.tan(d)*focal,y=horizon-c.y*horizon*1.05,w=csz(c);
+    const x=vw/2+Math.tan(d)*focal,y=horizon-c.y*vh*.47*1.05,w=csz(c);   // 固定天空高度（同上）
     const base=mix([255,255,255],[255,170,140],clamp((clock-.45)/.25,0,1));
     const col=mix(sky.mid,mix(base,[70,84,130],sky.night*.85),.62),a=(.34+sky.amb*.34)*(1-sky.night*.42);
     ell(x,y,w,w*.28,rgb(col,a));ell(x-w*.5,y+w*.08,w*.55,w*.2,rgb(col,a));
@@ -1759,7 +1787,7 @@ function drawBirds(sky){
     const az=b.az+anim*b.sp;
     let d=az-cam.yaw;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;
     if(Math.abs(d)>1.25)continue;
-    const x0=vw/2+Math.tan(d)*focal,y0=horizon-b.h*horizon*1.05;
+    const x0=vw/2+Math.tan(d)*focal,y0=horizon-b.h*vh*.47*1.05;   // 固定天空高度（同上）
     const al=(.5*(1-sky.night*.5)).toFixed(2);
     ctx.strokeStyle="rgba(52,60,68,"+al+")";ctx.lineWidth=1.6*b.s;ctx.lineCap="round";
     for(let k=0;k<b.n;k++){
