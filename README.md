@@ -94,7 +94,7 @@ node server.js          # 或 npm start
 
 ## 版本
 
-当前版本：**v1.5.9**（左下角显示版本号，每次改动都会递增）。
+当前版本：**v1.6.1**（左下角显示版本号，每次改动都会递增）。
 
 - 单文件约 130 KB，无外部依赖、无网络资源请求（联机走同源 WebSocket）。
 - 支持桌面与手机浏览器（iOS Safari / Android Chrome / 桌面 Chrome / Edge 等）。

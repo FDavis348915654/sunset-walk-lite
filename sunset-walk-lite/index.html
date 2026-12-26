@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.5.9</div>
+<div id="ver">v1.6.1</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.9</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.6.1</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.5.9";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.6.1";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -1694,7 +1694,7 @@ function drawEmotes2D(){
   if(myEmote){
     const age=(now-myEmote.t0)/1000;
     if(age>2.8)myEmote=null;
-    else drawEmoteBubble2D(myEmote.e,vw*.5,vh*.74,58,age);
+    else drawEmoteBubble2D(myEmote.e,vw*.5,vh*.62,58,age);   // 屏幕中间偏下：选完表情眼睛几乎不用动
   }
 }
 function drawBfly(p,by,s,b){
@@ -2875,7 +2875,7 @@ function drawObjectsGL(sky){
       const pop=age<.18?age/.18*1.15:(age<.32?1.15-(age-.18)/.14*.15:1);
       const al=Math.min(1,age/.08)*clamp((2.8-age)/.5,0,1);
       const sz=64*pop;
-      addOverlay(tx.tex,vw*.5,vh*.76-emoteRise(age)*1.4,sz,sz,al,20);
+      addOverlay(tx.tex,vw*.5,vh*.62-emoteRise(age)*1.4,sz,sz,al,20);   // 屏幕中间偏下：选完表情一眼可见（原 .76 太靠底）
     }
   }
   if(!fi)return;
