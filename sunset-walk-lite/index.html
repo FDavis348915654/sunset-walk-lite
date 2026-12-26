@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.5.3</div>
+<div id="ver">v1.5.4</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.3</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.4</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.5.3";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.5.4";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -289,45 +289,56 @@ function hillsH(x,z){
   return 66*Math.sin(z*.0013+.6)+26*Math.sin(z*.0022+2.1)+16*Math.sin(x*.0019+z*.0009+.9)+6*Math.sin(z*.0042+x*.0031+1.3);
 }
 function groundH(x,z){
-  let h=hillsH(x,z);
+  // 热路径（遮挡/轮廓/寻路每帧上万次）：z 相关的丘陵基项与 pathX 只算一次；
+  // 河流仅在路右侧且足够近时才展开（远侧直接跳过），减少一半以上的 sin/pow 调用。
+  const bz=66*Math.sin(z*.0013+.6)+26*Math.sin(z*.0022+2.1);
+  const hxs=xx=>bz+16*Math.sin(xx*.0019+z*.0009+.9)+6*Math.sin(z*.0042+xx*.0031+1.3);
+  const px=pathX(z);
+  let h=hxs(x);
   // 河床/湖盆：与 riverSurf 精确对齐的 V 形剖面——中心水深 6，水边正齐水面，
   // 岸外按 0.38 坡度抬升后渐隐接回丘陵（靠路一侧在路缘前收住，路面高度不变）。
   // 不用宽高斯下凹：岸坡与水平水面会在水下/岸上交叉，粗网格深度预写会把水岸切成锯齿块。
-  {
-    const rw=riverHalf(z),rx=riverX(z),ad=Math.abs(x-rx);
-    const gapL=(rx-rw)-(pathX(z)+HALF+2);            // 左岸到路右缘的余量
-    const ext=Math.max(42,Math.min(150,gapL));
-    if(ad<rw+ext){
-      const surf=hillsH(rx,z)-4;                     // 与 riverSurf(z) 一致
-      const v=ad<rw?surf-6*(1-(ad/rw)*(ad/rw)):surf+(ad-rw)*.38;
-      const k=ad<=rw?0:clamp((ad-rw)/ext,0,1),e=k*k*(3-2*k);
-      h=lerp(v,h,e);
+  if(x>px){
+    const rx=px+520+120*Math.sin(z*.0016+.9)+40*Math.sin(z*.0047+2.3);
+    const ad=x-rx>0?x-rx:rx-x;
+    if(ad<332){                                  // rw+ext 最大 182+150
+      const lk=Math.sin(z*.0011-1.51),rw=32+(lk>0?lk*lk*lk*lk*lk*lk:0)*150;
+      const gapL=(rx-rw)-(px+HALF+2);            // 左岸到路右缘的余量
+      const ext=Math.max(42,Math.min(150,gapL));
+      if(ad<rw+ext){
+        const surf=hxs(rx)-4;                    // 与 riverSurf(z) 一致
+        const v=ad<rw?surf-6*(1-(ad/rw)*(ad/rw)):surf+(ad-rw)*.38;
+        const k=ad<=rw?0:clamp((ad-rw)/ext,0,1),e=k*k*(3-2*k);
+        h=lerp(v,h,e);
+      }
     }
   }
   // 小溪河谷：河床贴着单调下降的水面刻出一条沟，两岸抬升后再平滑接回自然丘陵；
   // 右侧（靠路一侧）在到达路面前就完全收住，路面的地形高度保持不变
-  const cx=creekX(z),ad=Math.abs(x-cx);
-  if(ad<300){
-    const gap=pathX(z)-cx;
-    // 靠路一侧必须收在路面左缘（pathX-HALF-2）之前：之前用 gap-26 会伸进路面 ~30 单位，
-    // 路左半被拉低且河岸深度网格与路面交错，出现绿色楔形盖住路面。
-    const reach=x>=cx?Math.max(64,Math.min(300,gap-HALF-2)):300;
-    if(ad<reach){
-      const surf=creekSurf(z),t=ad/CREEK_HALF;
-      const v=t<1?surf-6*(1-t*t):surf+(ad-CREEK_HALF)*.38;   // 河床（中心深6，水边齐水面）→ 岸坡
-      const st=Math.min(42,reach*.45);
-      const k=clamp((ad-st)/(reach-st),0,1),e=k*k*(3-2*k);
-      h=lerp(v,h,e);
+  {
+    const cx=px-270+95*Math.sin(z*.0031+1.4)+30*Math.sin(z*.0083+.2);
+    const ad=x-cx>0?x-cx:cx-x;
+    if(ad<300){
+      // 靠路一侧必须收在路面左缘（pathX-HALF-2）之前：之前用 gap-26 会伸进路面 ~30 单位，
+      // 路左半被拉低且河岸深度网格与路面交错，出现绿色楔形盖住路面。
+      const reach=x>=cx?Math.max(64,Math.min(300,px-cx-HALF-2)):300;
+      if(ad<reach){
+        const surf=64-z*.034-3.5*Math.sin(z*.0042+.8),t=ad/CREEK_HALF;
+        const v=t<1?surf-6*(1-t*t):surf+(ad-CREEK_HALF)*.38;   // 河床（中心深6，水边齐水面）→ 岸坡
+        const st=Math.min(42,reach*.45);
+        const k=clamp((ad-st)/(reach-st),0,1),e=k*k*(3-2*k);
+        h=lerp(v,h,e);
+      }
     }
   }
   // 路面横向找平：路面与右肩（远离溪一侧）削平到道路中心高度，消除“左右侧斜”的路面；
   // 左肩只平到路缘外一点，保留靠溪的谷岸；外侧再平滑过渡回自然丘陵。
   {
-    const px=pathX(z),off=x-px,a=off<0?-off:off;
+    const off=x-px,a=off<0?-off:off;
     const flat=off<0?HALF+4:HALF+68,blend=off<0?22:30;
     if(a<flat+blend){
       const t=clamp((a-flat)/blend,0,1),k=t*t*(3-2*t);
-      h=lerp(hillsH(px,z),h,k);
+      h=lerp(hxs(px),h,k);
     }
   }
   return h;
@@ -1144,21 +1155,24 @@ function computeSil(){
   if(!sil)sil=new Float32Array(SIL_N+1);
   if(!silRel)silRel=new Float32Array(SIL_N+1);
   const eyeY=camGroundY+eyeH;
-  const need=Math.abs(cam.x-silK.x)+Math.abs(cam.z-silK.z)+Math.abs(cam.yaw-silK.yaw)*(vw*.5)>2.2
-    ||Math.abs(eyeY-silK.eye)>.6||focal!==silK.f||vw!==silK.vw;
+  // 行走时每帧都在移：把触发阈值放宽到约 2 帧的位移，轮廓线几乎看不出差别；
+  // 射线改为隔一条采样（33 条）并加大步进比，奇数采样点线性插值补齐——计算量降到原来的 ~1/4。
+  const need=Math.abs(cam.x-silK.x)+Math.abs(cam.z-silK.z)+Math.abs(cam.yaw-silK.yaw)*(vw*.5)>4.2
+    ||Math.abs(eyeY-silK.eye)>.8||focal!==silK.f||vw!==silK.vw;
   if(need){
     silK={x:cam.x,z:cam.z,yaw:cam.yaw,eye:eyeY,f:focal,vw};
-    for(let i=0;i<=SIL_N;i++){
+    for(let i=0;i<=SIL_N;i+=2){
       const th=Math.atan((vw*i/SIL_N-vw/2)/focal),cth=Math.cos(th);
       const az=cam.yaw+th,sxa=Math.sin(az),cza=Math.cos(az);
       let best=1e9,t=5;
       while(t<2700){
         const ry=(eyeY-groundH(cam.x+sxa*t,cam.z+cza*t))*focal/(t*cth);
         if(ry<best)best=ry;
-        t*=1.2;
+        t*=1.26;
       }
       silRel[i]=best;
     }
+    for(let i=1;i<SIL_N;i+=2)silRel[i]=(silRel[i-1]+silRel[i+1])*.5;
   }
   for(let i=0;i<=SIL_N;i++)sil[i]=horizon+silRel[i];
 }
@@ -1168,12 +1182,13 @@ function terrainOcc(x,z,coarse){
   const dx=x-cam.x,dz=z-cam.z,dist=Math.hypot(dx,dz);
   if(dist<60)return 1;
   const eyeY=camGroundY+eyeH,hObj=groundH(x,z);
-  const n=coarse?Math.min(9,Math.max(3,Math.ceil(dist/160))):Math.min(14,Math.max(4,Math.ceil(dist/80)));
+  const n=coarse?Math.min(6,Math.max(3,Math.ceil(dist/240))):Math.min(9,Math.max(3,Math.ceil(dist/130)));
   let ex=-1e9;
+  const dy0=hObj-eyeY;
   for(let i=1;i<n;i++){
     const u=i/n;
-    const e=groundH(cam.x+dx*u,cam.z+dz*u)-(eyeY+(hObj-eyeY)*u);
-    if(e>ex)ex=e;
+    const e=groundH(cam.x+dx*u,cam.z+dz*u)-(eyeY+dy0*u);
+    if(e>ex){ex=e;if(ex>=30)return 0;}
   }
   if(ex<=-5)return 1;
   if(ex>=30)return 0;
@@ -1208,9 +1223,12 @@ function projElev(x,z,yw){
   const dx=x-cam.x,dz=z-cam.z,f=dz*cs+dx*sn,r=dx*cs-dz*sn,s=focal/Math.max(1,f);
   return{x:vw/2+r*s,y:horizon+(camGroundY+eyeH-yw)*s,f};
 }
+const ghPCache=new Map();   // 每帧清空：路面/岸坡条带的相邻四边形共享大量顶点，省掉重复 groundH
 function projRaw(x,z){
   const dx=x-cam.x,dz=z-cam.z,f=dz*cs+dx*sn,r=dx*cs-dz*sn,s=focal/Math.max(1,f);
-  return{x:vw/2+r*s,y:horizon+(camGroundY+eyeH-groundH(x,z))*s,f};
+  const k=x+"|"+z;let h=ghPCache.get(k);
+  if(h===undefined){h=groundH(x,z);ghPCache.set(k,h);}
+  return{x:vw/2+r*s,y:horizon+(camGroundY+eyeH-h)*s,f};
 }
 function clipRoadQuad(quad){
   // 四边形对相机近平面做裁剪，保证近处路面不会整段丢弃
@@ -1856,178 +1874,235 @@ function drawPersonTop(px,pz,fx,fz,body,head,seated){
     ell(px,pz+46.5*EO,6,6*EO,"rgba(74,56,44,.85)");
   }
 }
+/* ---------- 俯视静态层瓦片缓存 ----------
+   俯视画面 ~90% 的绘制量是静态的（路、水、草花、树冠、阴影）：v1.5.3 每帧仍要重新栅格化
+   上千个椭圆（Path2D fill），在手机/软件光栅下只有 ~10fps。
+   现在按 240×240 世界单位的区块惰性烘焙成小位图（地面层 + 树冠层），每帧只做十几次
+   1:1 的 drawImage 贴图；昼夜/环境光着色不重烘：烘焙时用满白天（amb=1）的原始色，
+   渲染时整屏乘一次 k(amb)（shade(c,amb)=c*k 是逐通道纯乘性缩放）即可精确还原实时色调。
+   结构物（路灯/长椅/路牌/收集物）数量少且带拾取状态，仍逐帧按 z 排序现画。 */
+const TOP_PAD_G=40, TOP_PAD_C=76;            // 地面层/树冠层向相邻区块借的边距（世界单位）
+const topTiles=new Map();let topTileBytes=0,topTileRatio=0,topTileSc=0,topWarm=false;
+let topVis=new Set(),topCapTiles=72,topCapBytes=48*1024*1024;
+function topEnsureScale(){
+  const r=Math.min(dpr,1.5);
+  if(r!==topTileRatio||topSc!==topTileSc){topTiles.clear();topTileBytes=0;topTileRatio=r;topTileSc=topSc;return true;}
+  return false;
+}
+function bakeTopLayer(tx,tz,kind){
+  const P=kind==="g"?TOP_PAD_G:TOP_PAD_C;
+  const sx=topSc*topTileRatio,sy=topSc*TILT*topTileRatio;
+  const x0=tx*CG-P,z0=tz*CG-P,span=CG+2*P;
+  const w=Math.max(1,Math.ceil(span*sx)),h=Math.max(1,Math.ceil(span*sy));
+  const cv=document.createElement("canvas");cv.width=w;cv.height=h;
+  const c=cv.getContext("2d");
+  c.setTransform(sx,0,0,-sy,-x0*sx,h+z0*sy);   // 世界坐标 → 瓦片像素（z 越大越靠上）
+  const E=(pp,x,z,rx,rz)=>{pp.moveTo(x+rx,z);pp.ellipse(x,z,rx,rz,0,0,TAU);};
+  if(kind==="g"){
+    // 路：阴影边 / 主路面 / 中间亮带（三次填充带）
+    const zA=Math.floor((z0-40)/40)*40,zB=z0+span+40;
+    const roadBand=half=>{
+      c.beginPath();
+      for(let z=zA;z<=zB;z+=40){const x=pathX(z)-half;if(z===zA)c.moveTo(x,z);else c.lineTo(x,z);}
+      for(let z=zB;z>=zA;z-=40)c.lineTo(pathX(z)+half,z);
+      c.closePath();
+    };
+    c.fillStyle="rgba(96,84,58,.20)";roadBand(HALF+9);c.fill();
+    c.fillStyle=rgb([210,194,156]);roadBand(HALF);c.fill();
+    c.fillStyle=rgb(mix([210,194,156],[255,250,230],.2));roadBand(HALF-11);c.fill();
+    // 路面砂砾/落叶点
+    for(let z=Math.floor(z0/24)*24;z<=z0+span+24;z+=24){
+      const s=Math.abs(Math.sin(z*12.9898))%1;
+      const lane=(s<.5?-1:1)*(0.2+((s*7)%.55));
+      const rr0=1.6+((s*13)%1)*1.6;
+      c.fillStyle=s<.34?"rgba(120,100,72,.13)":s<.68?"rgba(246,234,206,.20)":"rgba(198,140,76,.15)";
+      c.beginPath();c.ellipse(pathX(z)+lane*HALF,z,rr0,rr0*EO,0,0,TAU);c.fill();
+    }
+    // 河流（含湖段）与小溪水面
+    for(const b of [{x:creekX,hw:()=>CREEK_HALF*WATER_EDGE,c:[106,166,198]},{x:riverX,hw:z=>riverHalf(z)*WATER_EDGE,c:[84,146,188]}]){
+      c.fillStyle=rgb(b.c);
+      const wza=Math.floor(z0/40)*40-40,wzb=z0+span+40;
+      c.beginPath();let z=wza;
+      for(;z<=wzb;z+=40){const x=b.x(z),ww=b.hw(z);if(z===wza)c.moveTo(x-ww,z);else c.lineTo(x-ww,z);}
+      for(z=wzb;z>=wza;z-=40){const x=b.x(z),ww=b.hw(z);c.lineTo(x+ww,z);}
+      c.closePath();c.fill();
+    }
+    // 草花/灌木/石头等低矮物体（含相邻区块伸进边距的部分），按类别合并成少量 Path2D 填充
+    const cx0=Math.floor(x0/CG),cx1=Math.floor((x0+span)/CG),cz0=Math.floor(z0/CG),cz1=Math.floor((z0+span)/CG);
+    const p={tuft:new Path2D(),fl:[new Path2D(),new Path2D(),new Path2D()],
+      sh:new Path2D(),sapT:new Path2D(),sapB:new Path2D(),sapH:new Path2D(),
+      rdB:new Path2D(),rdT:new Path2D(),fnB:new Path2D(),fnH:new Path2D(),
+      buB:new Path2D(),buH:new Path2D(),buR:new Path2D(),
+      roB:new Path2D(),roH:new Path2D(),roD:new Path2D(),ne:{}};
+    for(let cz2=cz0;cz2<=cz1;cz2++)for(let cx2=cx0;cx2<=cx1;cx2++)for(const o of getChunk2(cx2,cz2).objs){
+      if(o.x<x0-12||o.x>x0+span+12||o.z<z0-30||o.z>z0+span+30)continue;
+      const t=o.t;
+      if(t==="tuft"){const s=o.s||1;E(p.tuft,o.x,o.z,5*s,5*s);p.ne.tuft=1;}
+      else if(t==="flower"){E(p.fl[o.c],o.x,o.z,5.8,5.8);p.ne["f"+o.c]=1;}
+      else if(t==="sapling"){
+        const r=16*o.s,tz=o.z+40*EO;p.ne.sh=1;p.ne.sap=1;
+        E(p.sh,o.x+2,o.z+2,r*.8,r*.5);
+        p.sapT.rect(o.x-1.2,o.z,2.4,40*EO);
+        E(p.sapB,o.x,tz,r,r*EO);E(p.sapH,o.x-r*.25,tz-r*.15*EO,r*.55,r*.55*EO);
+      }else if(t==="reed"){
+        const r=10*o.s;p.ne.sh=1;p.ne.rd=1;
+        E(p.sh,o.x+1.5,o.z+1,r*1.15,r*.7);
+        E(p.rdB,o.x,o.z+4*EO,r,r*EO);E(p.rdT,o.x-r*.2,o.z+6*EO,r*.55,r*.55*EO);
+      }else if(t==="fern"){
+        const r=13*o.s;p.ne.fn=1;
+        E(p.fnB,o.x,o.z,r,r*EO);E(p.fnH,o.x-r*.25,o.z-r*.2*EO,r*.55,r*.55*EO);
+      }else if(t==="bush"){
+        const r=26*o.s,tz=o.z+12*EO;p.ne.sh=1;p.ne.bu=1;
+        E(p.sh,o.x+4,o.z+5,r*1.05,r*.95);
+        E(p.buB,o.x,tz,r,r*EO);E(p.buH,o.x-r*.25,tz-r*.16*EO,r*.62,r*.62*EO);
+        E(p.buR,o.x-r*.2,o.z,3.4,3.4);
+      }else if(t==="rock"){
+        const r=17*o.s,tz=o.z+7*EO;p.ne.sh=1;p.ne.ro=1;
+        E(p.sh,o.x+3,o.z+4,r*1.1,r*.9);
+        E(p.roB,o.x,tz,r,r*EO);E(p.roH,o.x-r*.25,tz-r*.16*EO,r*.55,r*.36*EO);E(p.roD,o.x+r*.3,tz+r*.14*EO,r*.5,r*.32*EO);
+      }
+    }
+    const ne=p.ne;
+    if(ne.tuft){c.fillStyle=rgb([96,148,84]);c.fill(p.tuft);}
+    for(let i=0;i<3;i++)if(ne["f"+i]){c.fillStyle=["#f6d76b","#f2a9bd","#e9ecf7"][i];c.fill(p.fl[i]);}
+    if(ne.sh){c.fillStyle="rgba(16,34,22,.13)";c.fill(p.sh);}
+    if(ne.sap){c.fillStyle=rgb([120,96,66]);c.fill(p.sapT);c.fillStyle=rgb([96,148,88]);c.fill(p.sapB);c.fillStyle=rgb([116,168,104]);c.fill(p.sapH);}
+    if(ne.rd){c.fillStyle=rgb([118,152,88]);c.fill(p.rdB);c.fillStyle=rgb([168,156,100]);c.fill(p.rdT);}
+    if(ne.fn){c.fillStyle=rgb([78,136,80]);c.fill(p.fnB);c.fillStyle=rgb([104,160,98]);c.fill(p.fnH);}
+    if(ne.bu){c.fillStyle=rgb([88,138,84]);c.fill(p.buB);c.fillStyle=rgb([108,158,98]);c.fill(p.buH);c.fillStyle=rgb([230,150,140]);c.fill(p.buR);}
+    if(ne.ro){c.fillStyle=rgb([166,162,150]);c.fill(p.roB);c.fillStyle=rgb([196,192,180]);c.fill(p.roH);c.fillStyle=rgb([138,134,122]);c.fill(p.roD);}
+  }else{
+    // 树冠层（盖在地面层与结构物之上）
+    const p={crown:new Path2D(),crownHi:new Path2D(),n:0};
+    // 树冠中心在树干基部上方 h*.52*EO（最高约 +310 世界单位），所以区块要向 z 下侧多回看 2 个块
+    const cx0=Math.floor((x0-80)/CG),cx1=Math.floor((x0+span+80)/CG),cz0=Math.floor((z0-320)/CG),cz1=Math.floor((z0+span+40)/CG);
+    for(let cz2=cz0;cz2<=cz1;cz2++)for(let cx2=cx0;cx2<=cx1;cx2++)for(const o of getChunk2(cx2,cz2).objs){
+      if(o.t!=="tree")continue;
+      const r=o.r*.86,th=o.h*.52,tz=o.z+th*EO;
+      if(o.x+r*.96<x0||o.x-r*.96>x0+span||tz+r*EO<z0||tz-r*EO>z0+span)continue;
+      E(p.crown,o.x,tz,r*.96,r*.96*EO);
+      E(p.crownHi,o.x-r*.24,tz-r*.2*EO,r*.6,r*.6*EO);
+      p.n++;
+    }
+    if(p.n){
+      c.fillStyle=rgb([68,118,66]);c.fill(p.crown);
+      c.fillStyle=rgb([94,146,86]);c.fill(p.crownHi);
+    }
+  }
+  return cv;
+}
+function makeTopTile(tx,tz){
+  const key=tx+","+tz;
+  const g=bakeTopLayer(tx,tz,"g"),cn=bakeTopLayer(tx,tz,"c");
+  const t={g,cn,bytes:(g.width*g.height+cn.width*cn.height)*4};
+  topTiles.set(key,t);topTileBytes+=t.bytes;
+  // LRU 淘汰：绝不淘汰本帧要显示的瓦片（桌面大视口可见块多，避免同帧重建/抖动）
+  while(topTiles.size>topCapTiles||topTileBytes>topCapBytes){
+    let victim=null;
+    for(const k of topTiles.keys()){if(k!==key&&!topVis.has(k)){victim=k;break;}}
+    if(!victim)break;
+    const old=topTiles.get(victim);topTiles.delete(victim);topTileBytes-=old.bytes;
+  }
+  return t;
+}
+function blitTop(img,isG,tx,tz,cx,cz){
+  const sxr=topSc*topTileRatio,syr=sxr*TILT;
+  const P=isG?TOP_PAD_G:TOP_PAD_C;
+  const wxL=tx*CG,wxR=wxL+CG,wzB=tz*CG,wzT=wzB+CG;
+  const kx=topSc*dpr,ky=topSc*TILT*dpr,hx=vw*dpr*.5,hy=vh*dpr*.5;
+  const X0=Math.round(hx+(wxL-cx)*kx),X1=Math.round(hx+(wxR-cx)*kx);
+  const Y0=Math.round(hy-(wzT-cz)*ky),Y1=Math.round(hy-(wzB-cz)*ky);
+  ctx.drawImage(img,P*sxr,P*syr,CG*sxr,CG*syr,X0,Y0,X1-X0,Y1-Y0);
+}
 function drawTop(){
   const sky=curSky,amb=sky.amb,night=sky.night,sc=topSc;
-  ctx.setTransform(dpr,0,0,dpr,0,0);
-  ctx.fillStyle=rgb(shade([118,158,96],amb));ctx.fillRect(0,0,vw,vh);
   const cx=cam.x+topPan.x, cz=cam.z+topPan.z;
   const hw=vw/2/sc+120, hh=vh/2/(sc*TILT)+60;
   const z0=cz-hh-250, z1=cz+hh+30, x0=cx-hw, x1=cx+hw;
   const tx0=Math.floor(x0/CG),tx1=Math.floor(x1/CG),tz0=Math.floor(z0/CG),tz1=Math.floor(z1/CG);
   const setT=()=>{ctx.setTransform(dpr,0,0,dpr,0,0);ctx.translate(vw/2,vh/2);ctx.scale(sc,-sc*TILT);ctx.translate(-cx,-cz);};
   const ellc=(x,z,r,c)=>ell(x,z,r,r*EO,c);   // 屏幕上正圆（补偿纵向压缩）
+  // 1) 底色（满白天原色，稍后整屏乘 k(amb) 得到实时环境色）
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle=rgb([118,158,96]);ctx.fillRect(0,0,vw,vh);
+  // 2) 静态层瓦片：地面层（路/水/草花）→ 贴完再画结构物与树冠层
+  ctx.setTransform(1,0,0,1,0,0);
+  if(topEnsureScale())topWarm=true;           // 缩放/分辨率变化：本帧同步重烘，避免花屏过渡
+  const nv=(tx1-tx0+1)*(tz1-tz0+1);
+  const sxT=topSc*topTileRatio,syT=sxT*TILT;
+  const estB=((CG+2*TOP_PAD_G)*(CG+2*TOP_PAD_G)+(CG+2*TOP_PAD_C)*(CG+2*TOP_PAD_C))*sxT*syT*4;
+  topVis=new Set();topCapTiles=Math.max(72,nv+24);topCapBytes=Math.max(48*1024*1024,Math.ceil(nv*estB*1.4));
+  for(let tz=tz0;tz<=tz1;tz++)for(let tx=tx0;tx<=tx1;tx++)topVis.add(tx+","+tz);
+  const tiles=[];let budget=topWarm?1e9:3;
+  for(let tz=tz0;tz<=tz1;tz++)for(let tx=tx0;tx<=tx1;tx++){
+    const key=tx+","+tz;
+    let t=topTiles.get(key);
+    if(t){topTiles.delete(key);topTiles.set(key,t);}
+    else if(budget>0){budget--;t=makeTopTile(tx,tz);}
+    tiles.push([t,tx,tz]);
+  }
+  topWarm=false;
+  for(const q of tiles)if(q[0])blitTop(q[0].g,true,q[1],q[2],cx,cz);
+  // 3) 小溪水纹（只画这一层动态细节；水面本身在瓦片里）
   setT();
-  // 路（沿 z 的填充带：阴影边/主路面/中间亮带各一次多边形 fill——比三遍粗描边圆角连接便宜很多）
-  const zA=Math.floor((cz-hh-40)/40)*40, zB=cz+hh+320;
-  const roadBand=(half)=>{
-    ctx.beginPath();
-    for(let z=zA;z<=zB;z+=40){const x=pathX(z)-half;if(z===zA)ctx.moveTo(x,z);else ctx.lineTo(x,z);}
-    for(let z=zB;z>=zA;z-=40)ctx.lineTo(pathX(z)+half,z);
-    ctx.closePath();
-  };
-  roadBand(HALF+9);ctx.fillStyle="rgba(96,84,58,.20)";ctx.fill();
-  roadBand(HALF);ctx.fillStyle=rgb(shade([210,194,156],amb));ctx.fill();
-  roadBand(HALF-11);ctx.fillStyle=rgb(mix(shade([210,194,156],amb),[255,250,230],.2));ctx.fill();
-  // 俯视路面细节：细小砂砾 / 落叶点，避免路面是一整块单色
-  {
-    const zA2=Math.floor((z0-40)/24)*24;
-    for(let z=zA2;z<=z1+40;z+=24){
-      const s=Math.abs(Math.sin(z*12.9898))%1;
-      const lane=(s<.5?-1:1)*(0.2+((s*7)%.55));
-      const c=s<.34?"rgba(120,100,72,.13)":s<.68?"rgba(246,234,206,.20)":"rgba(198,140,76,.15)";
-      ellc(pathX(z)+lane*HALF,z,1.6+((s*13)%1)*1.6,c);
-    }
+  ctx.fillStyle="rgba(226,246,252,.55)";
+  const ph=(anim*110)%60;
+  for(let zz=Math.floor((cz-hh-80-ph)/60)*60+ph; zz<=cz+hh+80; zz+=60){
+    const wxp=creekX(zz)+Math.sin(zz*.045+anim*.8)*5;
+    if(wxp<x0||wxp>x1)continue;
+    ctx.beginPath();ctx.ellipse(wxp,zz,2.2,2.2*EO,0,0,TAU);ctx.fill();
   }
-  // 河流（含湖段）与小溪
-  {
-    const wza=Math.floor((z0-60)/40)*40,wzb=z1+80;
-    for(const b of [{x:creekX,hw:()=>CREEK_HALF*WATER_EDGE,c:[106,166,198]},{x:riverX,hw:z=>riverHalf(z)*WATER_EDGE,c:[84,146,188]}]){
-      ctx.fillStyle=rgb(shade(b.c,amb));
-      ctx.beginPath();
-      let z=wza;
-      for(;z<=wzb;z+=40){const x=b.x(z),w=b.hw(z);if(z===wza)ctx.moveTo(x-w,z);else ctx.lineTo(x-w,z);}
-      for(z=wzb;z>=wza;z-=40){const x=b.x(z),w=b.hw(z);ctx.lineTo(x+w,z);}
-      ctx.closePath();ctx.fill();
-    }
-    // 小溪：顺流（+z）移动的浅色水纹
-    ctx.fillStyle="rgba(226,246,252,.55)";
-    const ph=(anim*110)%60;
-    for(let zz=Math.floor((cz-hh-80-ph)/60)*60+ph; zz<=cz+hh+80; zz+=60){
-      const wxp=creekX(zz)+Math.sin(zz*.045+anim*.8)*5;
-      if(wxp<x0||wxp>x1)continue;
-      ctx.beginPath();ctx.ellipse(wxp,zz,2.2,2.2*EO,0,0,TAU);ctx.fill();
-    }
-  }
-  // 物体（俯视批处理）：小草/野花/树影/树干/树冠按 2D 区块预生成 Path2D 缓存、按颜色合并填充；
-  // 每帧只做十几次 fill（原来每帧重建上万段路径、上千次椭圆调用）。其余物体仍按 z 从远到近排序，
-  // 之后统一补画树冠、最后画人物（人物始终在树冠之上可见）。
-  const chs=[];
-  for(let tz=tz0;tz<=tz1;tz++)for(let tx=tx0;tx<=tx1;tx++)chs.push(getChunk2(tx,tz));
-  const batchAt=(c)=>{
-    if(c._tp)return c._tp;
-    // 不含树影/树干：俯视里成片半透明树影椭圆 + 密集细长树干矩形会让软件光栅掉到 8fps；去掉后约 60fps，画面影响很小
-    const p={tuft:new Path2D(),fl:[new Path2D(),new Path2D(),new Path2D()],crown:new Path2D(),crownHi:new Path2D(),hasT:false,
-      ne:{},   // 非空标记：空类别直接跳过 fill
-      sh:new Path2D(),sapT:new Path2D(),sapB:new Path2D(),sapH:new Path2D(),
-      rdB:new Path2D(),rdT:new Path2D(),fnB:new Path2D(),fnH:new Path2D(),
-      buB:new Path2D(),buH:new Path2D(),buR:new Path2D(),
-      roB:new Path2D(),roH:new Path2D(),roD:new Path2D()};
-    // Path2D 子路径辅助：ellipse 前先 moveTo，避免不同形状被直线连起来
-    const E=(pp,x,y,rx,ry)=>{pp.moveTo(x+rx,y);pp.ellipse(x,y,rx,ry,0,0,TAU);};
-    for(const o of c.objs){
-      if(o.t==="tuft"){
-        const s=o.s||1;E(p.tuft,o.x,o.z,5*s,5*s);p.ne.tuft=1;
-      }else if(o.t==="flower"){
-        E(p.fl[o.c],o.x,o.z,5.8,5.8);p.ne['f'+o.c]=1;
-      }else if(o.t==="tree"){
-        const r=o.r*.86,th=o.h*.52,tz=o.z+th*EO;
-        E(p.crown,o.x,tz,r*.96,r*.96*EO);
-        E(p.crownHi,o.x-r*.24,tz-r*.2*EO,r*.6,r*.6*EO);
-        p.hasT=true;
-      }else if(o.t==="sapling"){
-        const r=16*o.s,tz=o.z+40*EO;p.ne.sh=1;p.ne.sap=1;
-        E(p.sh,o.x+2,o.z+2,r*.8,r*.5);
-        p.sapT.rect(o.x-1.2,o.z,2.4,40*EO);
-        E(p.sapB,o.x,tz,r,r*EO);E(p.sapH,o.x-r*.25,tz-r*.15*EO,r*.55,r*.55*EO);
-      }else if(o.t==="reed"){
-        const r=10*o.s;p.ne.sh=1;p.ne.rd=1;
-        E(p.sh,o.x+1.5,o.z+1,r*1.15,r*.7);
-        E(p.rdB,o.x,o.z+4*EO,r,r*EO);E(p.rdT,o.x-r*.2,o.z+6*EO,r*.55,r*.55*EO);
-      }else if(o.t==="fern"){
-        const r=13*o.s;p.ne.fn=1;
-        E(p.fnB,o.x,o.z,r,r*EO);E(p.fnH,o.x-r*.25,o.z-r*.2*EO,r*.55,r*.55*EO);
-      }else if(o.t==="bush"){
-        const r=26*o.s,tz=o.z+12*EO;p.ne.sh=1;p.ne.bu=1;
-        E(p.sh,o.x+4,o.z+5,r*1.05,r*.95);
-        E(p.buB,o.x,tz,r,r*EO);E(p.buH,o.x-r*.25,tz-r*.16*EO,r*.62,r*.62*EO);
-        E(p.buR,o.x-r*.2,o.z,3.4,3.4);
-      }else if(o.t==="rock"){
-        const r=17*o.s,tz=o.z+7*EO;p.ne.sh=1;p.ne.ro=1;
-        E(p.sh,o.x+3,o.z+4,r*1.1,r*.9);
-        E(p.roB,o.x,tz,r,r*EO);E(p.roH,o.x-r*.25,tz-r*.16*EO,r*.55,r*.36*EO);E(p.roD,o.x+r*.3,tz+r*.14*EO,r*.5,r*.32*EO);
-      }
-    }
-    c._tp=p;return p;
-  };
-  // 1) 地面细节 + 低矮植物（按颜色分组，每块每色一次 fill；颜色随环境光/昼夜）
-  const PC={
-    sh:"rgba(16,34,22,.13)",
-    sapT:rgb(shade([120,96,66],amb)),sapB:rgb(shade([96,148,88],amb)),sapH:rgb(shade([116,168,104],amb)),
-    rdB:rgb(shade([118,152,88],amb)),rdT:rgb(shade([168,156,100],amb)),
-    fnB:rgb(shade([78,136,80],amb)),fnH:rgb(shade([104,160,98],amb)),
-    buB:rgb(shade([88,138,84],amb)),buH:rgb(shade([108,158,98],amb)),buR:rgb(shade([230,150,140],amb)),
-    roB:rgb(shade([166,162,150],amb)),roH:rgb(shade([196,192,180],amb)),roD:rgb(shade([138,134,122],amb))
-  };
-  const TUF=rgb(shade([96,148,84],amb));
-  for(const c of chs){
-    const p=batchAt(c),ne=p.ne;
-    if(ne.tuft){ctx.fillStyle=TUF;ctx.fill(p.tuft);}
-    for(let i=0;i<3;i++)if(ne["f"+i]){ctx.fillStyle=["#f6d76b","#f2a9bd","#e9ecf7"][i];ctx.fill(p.fl[i]);}
-    if(ne.sh){ctx.fillStyle=PC.sh;ctx.fill(p.sh);}
-    if(ne.sap){ctx.fillStyle=PC.sapT;ctx.fill(p.sapT);ctx.fillStyle=PC.sapB;ctx.fill(p.sapB);ctx.fillStyle=PC.sapH;ctx.fill(p.sapH);}
-    if(ne.rd){ctx.fillStyle=PC.rdB;ctx.fill(p.rdB);ctx.fillStyle=PC.rdT;ctx.fill(p.rdT);}
-    if(ne.fn){ctx.fillStyle=PC.fnB;ctx.fill(p.fnB);ctx.fillStyle=PC.fnH;ctx.fill(p.fnH);}
-    if(ne.bu){ctx.fillStyle=PC.buB;ctx.fill(p.buB);ctx.fillStyle=PC.buH;ctx.fill(p.buH);ctx.fillStyle=PC.buR;ctx.fill(p.buR);}
-    if(ne.ro){ctx.fillStyle=PC.roB;ctx.fill(p.roB);ctx.fillStyle=PC.roH;ctx.fill(p.roH);ctx.fillStyle=PC.roD;ctx.fill(p.roD);}
-  }
-  // 2) 其余物体 z 排序
+  // 4) 结构物（路灯/长椅/路牌/收集物）：数量少、带拾取状态，按 z 远→近现画（amb=1 原色，由整屏乘法着色）
   const list=[];
-  for(const c of chs)for(const o of c.objs){
+  for(let tz=tz0;tz<=tz1;tz++)for(let tx=tx0;tx<=tx1;tx++)for(const o of getChunk2(tx,tz).objs){
     if(o.x<x0||o.x>x1||o.z<z0||o.z>z1)continue;
     if(o.t!=="sign"&&o.t!=="lamp"&&o.t!=="bench"&&o.t!=="pick")continue;
     if(o.t==="pick"&&picked.has(o.id))continue;
     list.push(o);
   }
-  const pBody=rgb(mix([230,132,106],[255,192,170],night*.6));
-  const pHead=rgb(mix([245,210,172],[255,238,218],night*.6));
-  const qBody=rgb(mix([127,166,216],[178,204,242],night*.6));
   list.sort((a,b)=>b.z-a.z);
   for(const o of list){
     const t=o.t;
     if(t==="sign"){
       const sh=64,py=o.z+sh*EO;
       ell(o.x+3,o.z+2,13,8,"rgba(16,34,22,.14)");
-      ctx.fillStyle=rgb(shade([140,104,70],amb));
+      ctx.fillStyle=rgb([140,104,70]);
       ctx.fillRect(o.x-2.5,o.z,5,sh*EO);
-      const w=22,ph=8.5*EO;
-      ctx.fillStyle=rgb(shade([196,152,104],amb));
+      const w=22,ph2=8.5*EO;
+      ctx.fillStyle=rgb([196,152,104]);
       ctx.beginPath();
-      ctx.moveTo(o.x-w,py-ph);ctx.lineTo(o.x+w*.4,py-ph);ctx.lineTo(o.x+w*1.05,py);
-      ctx.lineTo(o.x+w*.4,py+ph);ctx.lineTo(o.x-w,py+ph);ctx.closePath();ctx.fill();
-      ctx.fillStyle=rgb(shade([120,90,60],amb));
+      ctx.moveTo(o.x-w,py-ph2);ctx.lineTo(o.x+w*.4,py-ph2);ctx.lineTo(o.x+w*1.05,py);
+      ctx.lineTo(o.x+w*.4,py+ph2);ctx.lineTo(o.x-w,py+ph2);ctx.closePath();ctx.fill();
+      ctx.fillStyle=rgb([120,90,60]);
       ctx.fillRect(o.x-17,py-3.6*EO,30,2.2*EO);ctx.fillRect(o.x-17,py+1.4*EO,20,2.2*EO);
     }else if(t==="lamp"){
       const lh=172,d=-o.side,hx=o.x+d*22,hy=o.z+lh*EO;
       ell(o.x+3,o.z+3,8,7,"rgba(16,34,22,.13)");
-      ctx.fillStyle=rgb(shade([68,76,80],amb));
+      ctx.fillStyle=rgb([68,76,80]);
       ctx.fillRect(o.x-2.5,o.z,5,lh*EO);
       // 顶部横臂朝路面中心，灯头挂在伸向路的那一端
       ctx.fillRect(Math.min(o.x,hx)-2.5,hy-2,Math.abs(hx-o.x)+5,4);
-      ellc(hx,hy,5.5,rgb(shade([248,238,200],amb)));
+      ellc(hx,hy,5.5,rgb([248,238,200]));
     }else if(t==="bench"){
-      drawBenchTop(o,amb);
-    }else if(t==="pick"){
+      drawBenchTop(o,1);
+    }else{
       ellc(o.x,o.z+5*EO,11,"rgba(255,244,196,.32)");
       ellc(o.x,o.z+5*EO,5.6,PICKS[o.k].c);
     }
   }
-  // 3) 树冠批量填充（先底色再高光），盖在地面物体之上
-  for(const c of chs){
-    const p=c._tp;if(!p||!p.hasT)continue;
-    ctx.fillStyle=rgb(shade([68,118,66],amb));ctx.fill(p.crown);
-    ctx.fillStyle=rgb(shade([94,146,86],amb));ctx.fill(p.crownHi);
-  }
-  // 4) 人物最后画：始终清晰可见（不被树冠埋住）
+  // 5) 树冠层瓦片（盖在地面物体与结构物之上）
+  ctx.setTransform(1,0,0,1,0,0);
+  for(const q of tiles)if(q[0])blitTop(q[0].cn,false,q[1],q[2],cx,cz);
+  // 6) 环境光着色：整屏乘 k(amb)（与 shade(c,amb) 逐通道等价），昼夜变化无需重烘瓦片
+  ctx.globalCompositeOperation="multiply";
+  ctx.fillStyle=rgb([255*(.28+.72*amb),255*(.3+.7*amb),255*(.36+.64*amb)]);
+  ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.globalCompositeOperation="source-over";
+  // 7) 人物：原色绘制，不参与 amb 乘法（与旧版一致），之后统一受暮色/夜晚叠加
+  setT();
+  const pBody=rgb(mix([230,132,106],[255,192,170],night*.6));
+  const pHead=rgb(mix([245,210,172],[255,238,218],night*.6));
+  const qBody=rgb(mix([127,166,216],[178,204,242],night*.6));
   drawPersonTop(cam.x,cam.z,Math.sin(cam.yaw),Math.cos(cam.yaw),pBody,pHead,sitting&&sitState==="sit");
   for(const pr of net.peers.values()){
     const sit=(pr.sitV||0)>.5;
@@ -2035,12 +2110,12 @@ function drawTop(){
     const fz=sit?Math.cos(pr.yaw||0):(pr.dirz!==undefined?pr.dirz:1);
     drawPersonTop(pr.x,pr.z,fx,fz,qBody,pHead,!!sit);
   }
-  // 暮色 / 夜晚叠加（压暗地图层；灯光稍后再加色叠加，保持明亮）
-  ctx.setTransform(dpr,0,0,dpr,0,0);   // 叠加层在屏幕坐标下画，不能沿用世界变换
+  // 8) 暮色 / 夜晚叠加（压暗地图层；屏幕坐标）
+  ctx.setTransform(dpr,0,0,dpr,0,0);
   const dusk=clamp(1-Math.abs(clock-.58)/.18,0,1)*(1-night);
   if(dusk>0){ctx.fillStyle="rgba(255,150,80,"+(.10*dusk).toFixed(3)+")";ctx.fillRect(0,0,vw,vh);}
   if(night>0){ctx.fillStyle="rgba(14,24,60,"+(.34*night).toFixed(3)+")";ctx.fillRect(0,0,vw,vh);}
-  // 第二遍：夜灯光晕
+  // 9) 夜灯光晕（加色叠加，保持明亮）
   setT();
   const ln=lampLevel(clock);
   if(ln>.02){
@@ -2063,7 +2138,7 @@ function drawTop(){
     ctx.beginPath();ctx.ellipse(tapTarget.x,tapTarget.z,9+pl*24,(9+pl*24)*EO,0,0,TAU);ctx.stroke();
     ellc(tapTarget.x,tapTarget.z,5,"rgba(255,246,214,.92)");
   }
-  // 其他玩家名字（屏幕空间）
+  // 10) 其他玩家名字与表情（屏幕空间）
   ctx.setTransform(dpr,0,0,dpr,0,0);
   if(net.peers.size||myEmote){
     ctx.font="600 12px -apple-system,'PingFang SC',sans-serif";ctx.textAlign="center";ctx.textBaseline="alphabetic";
@@ -2780,6 +2855,7 @@ function drawObjectsGL(sky){
   GL.stats={road:road.length,solid:solid.length,sprites:sprites.length,adds:adds.length,names:lbls.length,water:waterQ,depth:depthOnly.length};
 }
 function draw(){
+  ghPCache.clear();
   if(topView){
     if(GL.ok&&glc.style.display!=="none")glc.style.display="none";   // 俯视是纯 2D 画面，隐藏 WebGL 层省一次全屏合成
     drawTop();
@@ -2805,13 +2881,13 @@ function draw(){
 
 /* ================= 主循环 ================= */
 let last=performance.now(),ftAvg=16,lastAdapt=0,fastN=0;
-const DP_MIN=.65;
+const DP_MIN=.55;
 document.addEventListener("visibilitychange",()=>{last=performance.now();ftAvg=16;fastN=0;});
 function loop(now){
   const dtMs=Math.min(80,now-last),dt=Math.min(.05,dtMs/1000);last=now;
   ftAvg=ftAvg*.9+dtMs*.1;
   // 动态分辨率：以 60fps 为目标；帧时长偏高（<~52fps）就逐档降 dprCap，连续两次有富余（>~76fps）再慢慢升回。
-  if(started&&now-lastAdapt>700){
+  if(started&&now-lastAdapt>600){
     lastAdapt=now;
     if(ftAvg>26&&dprCap>DP_MIN){            // 明显低于 40fps：大步降档
       dprCap=Math.max(DP_MIN,dprCap-(dprCap>1.15?.3:.18));resize();ftAvg=15.5;fastN=0;
