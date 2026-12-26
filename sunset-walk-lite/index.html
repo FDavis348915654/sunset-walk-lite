@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.6.1</div>
+<div id="ver">v1.6.3</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.6.1</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.6.3</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.6.1";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.6.3";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -1154,16 +1154,17 @@ function drawSky(sky){
     }
   }
 }
-function csz(c){return 60+vh*.12*c.sz;}
+function csz(c){return 30+vh*.058*c.sz;}   // 云团半径（旧版 60+vh*.12 在手机上单个云直径可近 400px，日落时糊成一大片黄斑）
 function drawClouds(sky){
   for(const c of CLOUDS){
     const az=c.az+anim*.003*c.sp,d=az-cam.yaw;
     if(Math.abs(d)>1.2)continue;
     const x=vw/2+Math.tan(d)*focal,y=horizon-c.y*vh*.47*1.05,w=csz(c);   // 固定天空高度（同上）
-    const base=mix([255,255,255],[255,170,140],clamp((clock-.45)/.25,0,1));
-    const col=mix(sky.mid,mix(base,[70,84,130],sky.night*.85),.62),a=(.34+sky.amb*.34)*(1-sky.night*.42);
-    ell(x,y,w,w*.28,rgb(col,a));ell(x-w*.5,y+w*.08,w*.55,w*.2,rgb(col,a));
-    ell(x+w*.45,y+w*.09,w*.6,w*.22,rgb(col,a));ell(x+w*.1,y-w*.16,w*.5,w*.22,rgb(col,a));
+    const base=mix([255,246,240],[255,188,155],clamp((clock-.45)/.25,0,1));
+    const col=mix(sky.mid,mix(base,[86,96,140],sky.night*.8),.52),a=(.24+sky.amb*.22)*(1-sky.night*.5);
+    ell(x,y,w,w*.3,rgb(col,a));ell(x-w*.48,y+w*.07,w*.5,w*.2,rgb(col,a));
+    ell(x+w*.45,y+w*.09,w*.55,w*.22,rgb(col,a));ell(x+w*.08,y-w*.18,w*.46,w*.22,rgb(col,a));
+    ell(x-w*.22,y-w*.12,w*.34,w*.16,rgb(col,a*.8));   // 多一小团，轮廓不那么像一块平椭圆
   }
 }
 function drawMountains(sky){
@@ -1829,9 +1830,8 @@ function drawFog(sky){
 }
 function drawSun(sky){
   // 太阳高度 e：日出 .01 → 日落 .67 之间走正弦日弧（0 地平线、+1 正午），夜间用半弧接续到下次日出
-  // （-1 夜半），全程连续不再按 clock 区间硬切；落下去后保留一段贴地平线的霞光再渐隐，日出对称。
-  // 远山脊线约在地平线上方 ~100px（≈e .41），所以太阳约在 .10 从山脊后升起、.58 沉入山脊，
-  // 与“清晨(.02-.12)/日落(.55-.66)/暮色(.66-.78)”的时段对齐；霞光到 e=-.5 才散尽（约 .725/.945）。
+  // （-1 夜半），全程连续不再按 clock 区间硬切；远山脊线约在地平线上方 ~100px（≈e .41），
+  // 所以太阳约在 .10 从山脊后升起、.58 沉入山脊；霞光由“贴地平线的横向暖色带”表现，渐隐到 e=-.5。
   let e;
   if(clock>=.01&&clock<=.67)e=Math.sin(Math.PI*(clock-.01)/.66);
   else{const w=clock>.67?(clock-.67)/.33:(clock+1-.67)/.33;e=-Math.sin(Math.PI*w);}
@@ -1840,26 +1840,35 @@ function drawSun(sky){
   if(Math.abs(d)>=1.28)return;
   const vis=e>0?1:clamp((e+.5)/.5,0,1);       // 地平线以下：余晖随 e 0→-.5 渐隐
   const warm=clamp((1-e)*.8,0,1);             // 越贴近/越过地平线越暖红
-  const drop=clamp(1-e,0,1);
   const col=mix([255,246,206],[255,104,52],warm);
-  const rad=Math.max(70,vh*.18)*(1+drop*.25);
   const sx=vw/2+Math.tan(d)*focal;
   const sy=horizon-e*250;                     // e=1 正午高空（原地平线上 250），e=0 地平线，e<0 沉到地平线下
-  const gy=Math.min(sy,horizon);              // 落下去后光晕压在视平线上，形成霞光
+  const rr=Math.max(9,vh*.026);               // 太阳圆盘半径
+  const haloR=rr*3.4;                         // 光晕只留贴太阳的一小圈（原来 rad 半径近 180px，会糊成一大片黄斑）
   ctx.save();ctx.beginPath();ctx.rect(0,0,vw,horizon+2);ctx.clip();
   ctx.globalCompositeOperation="lighter";
-  const ga=.8*(1-sky.amb*.42)*vis;            // 白天光晕弱一点，日落/日出保留强光，霞光段渐隐
-  if(ga>.012){
-    const gg=ctx.createRadialGradient(sx,gy,2,sx,gy,rad);
-    gg.addColorStop(0,rgb(col,ga));gg.addColorStop(.32,rgb(col,ga*.38));gg.addColorStop(1,rgb(col,0));
-    ctx.fillStyle=gg;ctx.fillRect(sx-rad,gy-rad,rad*2,rad*2);
+  // 霞光：贴地平线的一条扁宽暖色带（太阳越低越明显，落下去后仍留一段再渐隐），远山会挡住其下半部分
+  const ag=clamp((.55-e)/.55,0,1)*vis;
+  if(ag>.02){
+    const gw=Math.max(190,vw*.82);
+    ctx.save();ctx.translate(sx,horizon+2);ctx.scale(1,.34);
+    const bg=ctx.createRadialGradient(0,0,2,0,0,gw);
+    bg.addColorStop(0,rgb(col,.30*ag));bg.addColorStop(.45,rgb(col,.15*ag));bg.addColorStop(1,rgb(col,0));
+    ctx.fillStyle=bg;ctx.fillRect(-gw,-gw,gw*2,gw*2);
+    ctx.restore();
+  }
+  // 太阳光晕：小而柔和，围在圆盘周围
+  if(e>-.12){
+    const ga=.52*(1-sky.amb*.42)*vis;
+    if(ga>.012){
+      const hg=ctx.createRadialGradient(sx,sy,rr*.6,sx,sy,haloR);
+      hg.addColorStop(0,rgb(col,ga));hg.addColorStop(.35,rgb(col,ga*.42));hg.addColorStop(1,rgb(col,0));
+      ctx.fillStyle=hg;ctx.fillRect(sx-haloR,sy-haloR,haloR*2,haloR*2);
+    }
   }
   ctx.globalCompositeOperation="source-over";
   // 太阳本体也在裁剪内绘制：沉到地平线/远山（随后绘制的山脊会挡住）以下时被平滑裁掉，不再整轮突然消失
-  if(e>-.16){
-    const r=rad*.15;
-    ell(sx,sy,r,r,rgb(mix(col,[255,255,240],.3)));
-  }
+  if(e>-.16) ell(sx,sy,rr,rr,rgb(mix(col,[255,255,240],.3)));
   ctx.restore();
 }
 function drawBirds(sky){

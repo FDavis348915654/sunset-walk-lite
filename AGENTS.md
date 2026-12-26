@@ -6,7 +6,7 @@
 ## 0. 一句话现状
 
 《走到日落》第一人称散步模拟器：单文件前端（`sunset-walk-lite/index.html`，约 13 万字符）+ 零依赖 Node 联机服务（`sunset-walk-lite/server.js`）。
-当前版本 **v1.6.1**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
+当前版本 **v1.6.3**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
 
 **用户约定（必须遵守）**
 - 每次改动都要：**递增版本号**（`#ver` 文本 + `const VER` + 出发界面 `#veilVer` 同步改，每次 +0.0.1），并直接发布线上。
@@ -154,6 +154,8 @@
 - v1.3.1：溪谷深度网格横断面从 9 列加密为 25 列（河槽附近 4~9 单位），修水面被矩形色块遮挡。
 - v1.3.2：横屏/桌面 FOV 优化（原来 `1.6-.22*ar` 越宽越窄；现在横屏按纵向 ≥63° 反推，16:9 约 95°、手机横屏约 106°，竖屏不变）。
 - v1.4.9 / v1.5.0 服务器：`ROOM_MAX=8`，房间满员不再拒绝，而是自动溢出到同系列新房间（`baseRoom` 满 → `baseRoom-2` → `-3`…，房间名后缀截到 24 字符；`welcome` 带实际 `room`；各房间广播互相隔离）。实测 19 人分到 8/8/3 且跨房收不到消息。
+- v1.6.3：云朵不再糊成大片黄斑——用户反馈“还是有大片黄颜色的背景”（实为日落时云团过大过亮）：`csz` 半径 `60+vh*.12*sz` → `30+vh*.058*sz`（手机单云直径从近 400px 缩到 130~190px），日落云色 `[255,170,140]`→`[255,188,155]`、与天空混合比 .62→.52、透明度 `(.34+amb*.34)*(1-night*.42)` → `(.24+amb*.22)*(1-night*.5)`，并多叠一小团 `ell(x-w*.22,y-w*.12,w*.34,w*.16,a*.8)` 让轮廓不像一块平椭圆。
+- v1.6.2：太阳光晕收敛——原 `rad=max(70,vh*.18)*(1+drop*.25)`（≈190px）配 `ga≈.58` 的径向光晕，太阳沉到山脊后光晕仍在空中形成“大片黄/橙斑”；改为：圆盘半径 `rr=max(9,vh*.026)` 不变、光晕仅 `haloR=rr*3.4`（≈74px）且 `ga=.52*(1-amb*.42)`；另加贴地平线的扁宽暖色霞光带（`translate(sx,horizon+2);scale(1,.34)` + 径向渐变宽 `max(190,vw*.82)`，`ag=clamp((.55-e)/.55)*vis`，alpha 峰值 .30）随太阳下沉渐显、e<-.5 渐隐。
 - v1.6.1：自己的表情气泡再下移一点——`vh*.58` → `vh*.62`（GL overlay 与 2D 回退同步），在屏幕中心以下约 12% 处，更贴近“中间偏下”的观感。
 - v1.6.0：自己发出的表情气泡上移——原来 GL overlay 在 `vh*.76`、2D 回退在 `vh*.74`（贴近底部，选完表情还要低头找）；改为屏幕中间偏下 `vh*.58`（`addOverlay(tx.tex,vw*.5,vh*.58-emoteRise(age)*1.4,...)` 与 `drawEmoteBubble2D(myEmote.e,vw*.5,vh*.58,58,age)` 同步），实测气泡中心约在屏高 54%~60%（随上飘），不挡摇杆和右侧按钮；他人头顶表情位置不变。
 - v1.5.9：联机抗掉线（参考业界 WebSocket 重连/心跳实践：websocket.org reconnection & heartbeat 指南、websockets 库 keepalive 文档）——① 重连退避加随机抖动：`onclose` 里 `base=quick?.35:min(2.5,.5*1.6^tries)`，`retryT=base*(0.5+random*0.5)`，避免抖动；② 会话恢复宽限：客户端每次页面加载生成 `net.sid` 带在 ws URL `&sid=`，服务器 `sidMap` 记录 `sid→id`，非主动断线时保留旧 id 8s 再广播 bye（期间重连复用同 id，其他人看到的是位置继续更新而不是“闪退+重进”）；主动 `leave`（`pagehide` 发送）立即清理并广播 bye；`GRACE_MS=8000`；③ 心跳/探活：客户端每 2s app ping，14s 无任何服务端消息才断线重连；`netKick` 挂 `online`/`visibilitychange` 只做 2.5s 原地探活（不立刻断开），避免切后台回来误掉线；服务端协议 ping 周期 30s→20s；④ 掉线不清 `peers`，对端 15s 无更新才移除；`netBadge` 断线显示“联机重连中…”；新增 `window.__net()` 调试钩子。实测：断服 4s 重启后 1s 内恢复在线并重新收到对端；主动 leave 立即 bye；静默掉线 8s 宽限期后 bye；同 sid 重连 id 不变。
