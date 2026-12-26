@@ -40,7 +40,10 @@ const server = http.createServer((req, res) => {
 });
 
 /* ---------------- 最小 WebSocket（RFC6455） ---------------- */
-const ROOM_MAX = 8;   // 每个房间最多 8 人（同时在线）
+const ROOM_MAX = 60;  // 单房间上限（回到“大家同一个房间”的体验：默认所有人都在 lobby；?room= 可指定自定义房间，不再自动分房）
+const GRACE_MS = 8000;  // 断线宽限：同一 sid 在 8s 内重连则保留原 id 且不广播 bye，其他玩家不会看到“闪退又重进”
+const PING_MS = 20000;  // 服务端协议层 ping 周期（20s；连续两次无任何数据才清理僵尸连接）
+const sidMap = new Map(); // sid -> { id, c, timer }
 const clients = new Set();
 const rooms = new Map(); // room -> Set(client)
 let seq = 1;
@@ -105,6 +108,8 @@ function parse(c, peers) {
 function handleMsg(c, peers, msg) {
   let m;
   try { m = JSON.parse(msg); } catch (e) { return; }
+  if (m && m.t === "ping") { send(c.socket, JSON.stringify({ t: "pong", t0: m.t0 || 0 })); return; }   // 应用层心跳：客户端检测半开连接
+  if (m && m.t === "leave") { c.leave = true; try { c.socket.destroy(); } catch (e) {} return; }   // 主动离开（关页/跳转）：跳过宽限，立即通知其他人
   if (!m || (m.t !== "pos" && m.t !== "emote")) return;
   if (m.t === "emote") {
     const now = Date.now();
@@ -135,17 +140,8 @@ server.on("upgrade", (req, socket, head) => {
   if (u.pathname !== "/ws") { socket.destroy(); return; }
   const key = req.headers["sec-websocket-key"];
   if (!key) { socket.destroy(); return; }
-  const baseRoom = ((u.searchParams.get("room") || "lobby").replace(/[^\w-]/g, "") || "lobby").slice(0, 24);
+  const room = ((u.searchParams.get("room") || "lobby").replace(/[^\w-]/g, "") || "lobby").slice(0, 24);
   const roomCount = r => (rooms.get(r) ? rooms.get(r).size : 0);
-  // 满员自动溢出到新房间：lobby → lobby-2 → lobby-3 …（每房 ROOM_MAX 人，依次填满）
-  let room = baseRoom;
-  if (roomCount(room) >= ROOM_MAX) {
-    for (let i = 2; i < 1000; i++) {
-      const suffix = "-" + i;
-      const r = baseRoom.slice(0, 24 - suffix.length) + suffix;
-      if (roomCount(r) < ROOM_MAX) { room = r; break; }
-    }
-  }
   if (roomCount(room) >= ROOM_MAX) {
     try { socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n"); } catch (e) {}
     socket.destroy();
@@ -163,7 +159,16 @@ server.on("upgrade", (req, socket, head) => {
   try { socket.setNoDelay(true); } catch (e) {}
   socket.isAlive = true;
 
-  const c = { socket, id: String(seq++), room, buf: Buffer.alloc(0), frag: [] };
+  // 会话恢复：客户端带 ?sid= 重连时，宽限期内的旧会话复用同一个 id（对其他人透明，不闪退）
+  const sid = (u.searchParams.get("sid") || "").replace(/[^\w-]/g, "").slice(0, 40);
+  let rec = sid ? sidMap.get(sid) : null;
+  if (rec && rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
+  const cid = rec ? rec.id : String(seq++);
+  const c = { socket, id: cid, room, buf: Buffer.alloc(0), frag: [], sid, leave: false };
+  if (sid) {
+    if (!rec) { rec = { id: cid, c, timer: null }; sidMap.set(sid, rec); }
+    else { rec.id = cid; rec.c = c; }
+  }
   if (!rooms.has(room)) rooms.set(room, new Set());
   const peers = rooms.get(room);
   peers.add(c);
@@ -175,13 +180,37 @@ server.on("upgrade", (req, socket, head) => {
     c.buf = Buffer.concat([c.buf, chunk]);
     parse(c, peers);
   };
+  let gone = false;
   const bye = () => {
-    if (!clients.has(c)) return;
+    if (gone) return;
+    gone = true;
     clients.delete(c);
     peers.delete(c);
     if (!peers.size) rooms.delete(room);
-    const out = JSON.stringify({ t: "bye", id: c.id });
-    for (const p of peers) send(p.socket, out);
+    const broadcastBye = () => {
+      const out = JSON.stringify({ t: "bye", id: c.id });
+      for (const p of rooms.get(room) || []) send(p.socket, out);
+    };
+    const myRec = sid ? sidMap.get(c.sid) : null;
+    if (myRec && myRec.c === c) {
+      if (c.leave) {
+        // 主动离开：不宽限
+        if (myRec.timer) { clearTimeout(myRec.timer); myRec.timer = null; }
+        sidMap.delete(c.sid);
+        broadcastBye();
+      } else {
+        // 非主动断线：先保留 id 8s 等重连；超时才真正广播 bye 并清理会话
+        myRec.timer = setTimeout(() => {
+          const r = sidMap.get(c.sid);
+          if (r && r.c === c) {
+            sidMap.delete(c.sid);
+            broadcastBye();
+          }
+        }, GRACE_MS);
+      }
+    } else {
+      broadcastBye();
+    }
   };
   socket.on("data", onData);
   socket.on("close", bye);
@@ -196,7 +225,7 @@ setInterval(() => {
     c.socket.isAlive = false;
     sendFrame(c.socket, 0x9, Buffer.alloc(0)); // ping
   }
-}, 30000);
+}, PING_MS);
 
 server.listen(PORT, "0.0.0.0", () => {
   console.log("sunset-walk listening on " + PORT);

@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.5.4</div>
+<div id="ver">v1.5.9</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.4</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.5.9</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.5.4";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.5.9";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -761,7 +761,7 @@ function showPanel(){
 $("panel").addEventListener("pointerdown",e=>{if(e.target.id==="panel")$("panel").classList.remove("show");});
 
 /* ================= 联机（同源 WebSocket，连不上就安静退回单机） ================= */
-const net={ws:null,id:null,me:"散步者"+Math.floor(1000+Math.random()*9000),peers:new Map(),ok:false,sendT:0,retryT:1,badgeT:0};
+const net={ws:null,id:null,sid:Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4),me:"散步者"+Math.floor(1000+Math.random()*9000),peers:new Map(),ok:false,sendT:0,retryT:1,badgeT:0,pingT:0,lastMsg:0,quick:false,tries:0,probeSince:0,probeUntil:0};
 const EMOTES=["👋","❤️","😄","👍","😮","😢","🙏","✨"];
 let myEmote=null;
 function sendEmote(e){
@@ -792,12 +792,14 @@ function netStart(){
   const room=encodeURIComponent((q.get("room")||"lobby").slice(0,24));
   const sc=q.get("sharecode");
   const proto=location.protocol==="https:"?"wss://":"ws://";
-  let ws;try{ws=new WebSocket(proto+location.host+"/ws?room="+room+(sc?"&sharecode="+encodeURIComponent(sc):""));}catch(e){return;}
+  let ws;try{ws=new WebSocket(proto+location.host+"/ws?room="+room+(sc?"&sharecode="+encodeURIComponent(sc):"")+"&sid="+encodeURIComponent(net.sid));}catch(e){return;}
   net.ws=ws;
-  ws.onopen=()=>{net.ok=true;net.sendT=0;};
+  ws.onopen=()=>{net.ok=true;net.sendT=0;net.pingT=0;net.lastMsg=performance.now();net.tries=0;net.probeUntil=0;};
   ws.onmessage=ev=>{
     let m;try{m=JSON.parse(ev.data);}catch(e){return;}
     if(!m||typeof m!=="object")return;
+    net.lastMsg=performance.now();               // 任意服务端消息都算存活（含 pong）
+    if(m.t==="pong")return;
     if(m.t==="welcome")net.id=m.id;
     else if(m.t==="p"){
       if(m.id===net.id)return;
@@ -810,12 +812,29 @@ function netStart(){
       if(pr)pr.emote={e:String(m.e||"").slice(0,12),t0:performance.now()};
     }else if(m.t==="bye")net.peers.delete(m.id);
   };
-  ws.onclose=()=>{net.ok=false;net.ws=null;net.peers.clear();net.retryT=6;};
+  // 掉线不立刻清空 peers：短暂抖动/重连期间对方人物先保持原样，超过 15s 没更新才移除；
+  // 重连退避：首次 ~0.8s，之后逐步拉长但最多 2.5s，并带 50%~100% 随机抖动（避免多人同时重连撞在一起）
+  ws.onclose=()=>{
+    net.ok=false;net.ws=null;net.lastMsg=0;net.probeUntil=0;net.tries++;
+    const base=net.quick?.35:Math.min(2.5,.5*Math.pow(1.6,Math.min(net.tries,6)));
+    net.retryT=base*(.5+Math.random()*.5);net.quick=false;
+  };
   ws.onerror=()=>{try{ws.close();}catch(e){}};
 }
 function netUpdate(dt){
   if(!net.ws){net.retryT-=dt;if(net.retryT<=0){net.retryT=6;netStart();}}
   else if(net.ws.readyState===1){
+    // 应用层心跳 + 半开连接检测：手机切网/息屏后 TCP 可能已死但 readyState 仍为 1，
+    // 表现就是“能看到对方但对方卡住不动”；先原地探活（2.5s），完全不回才断开重连；
+    // 正常在线时 14s 没收到任何服务端消息才判定断线，避免网络抖动一下就被判死。
+    const tnow=performance.now();
+    if(net.probeUntil){
+      if(net.lastMsg>net.probeSince)net.probeUntil=0;
+      else if(tnow>net.probeUntil){net.probeUntil=0;net.quick=true;try{net.ws.close();}catch(e){}}
+    }
+    if(net.ws&&net.ws.readyState===1&&net.lastMsg&&tnow-net.lastMsg>14000){net.quick=true;try{net.ws.close();}catch(e){}}
+    net.pingT-=dt;
+    if(net.pingT<=0){net.pingT=2;try{net.ws.send('{"t":"ping"}');}catch(e){}}
     net.sendT-=dt;
     if(net.sendT<=0){net.sendT=.12;
       try{net.ws.send(JSON.stringify({t:"pos",x:Math.round(cam.x),z:Math.round(cam.z),y:Math.round(cam.yaw*100)/100,s:sitting?1:0,n:net.me}));}catch(e){}}
@@ -833,15 +852,28 @@ function netUpdate(dt){
       const moving=!pr.s&&pr.spd>14;
       pr.walk+=((moving?1:0)-pr.walk)*Math.min(1,dt*9);
       pr.ph+=dt*(moving?7+Math.min(2.6,pr.spd*.028):1.8);
-      if(now-pr.last>6000)net.peers.delete(id);
+      if(now-pr.last>15000)net.peers.delete(id);
     }
   }
   net.badgeT-=dt;
   if(net.badgeT<=0){net.badgeT=.5;
-    $("netBadge").textContent=net.ok?"一起走 · 在线 "+(net.peers.size+1)+" 人":"单机散步";
+    $("netBadge").textContent=net.ok?"一起走 · 在线 "+(net.peers.size+1)+" 人":(net.tries>0?"联机重连中…":"单机散步");
   }
 }
 netStart();
+// 回到前台 / 网络恢复时：断开的立即重连；仍显示连接中的先发 ping 原地探活（2.5s 内回消息就不断开），
+// 避免切一下后台/看眼消息回来就被迫掉线重连
+function netKick(){
+  net.retryT=0;
+  if(net.ws&&net.ws.readyState===1){
+    net.probeSince=performance.now();net.probeUntil=net.probeSince+2500;
+    try{net.ws.send('{"t":"ping"}');}catch(e){}
+  }
+}
+addEventListener("online",netKick);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)netKick();});
+// 关页/跳转时主动 leave，让服务器立即通知其他人（切到后台不会触发 pagehide，不会误报离开）
+addEventListener("pagehide",()=>{try{if(net.ws&&net.ws.readyState===1)net.ws.send('{"t":"leave"}');}catch(e){}});
 
 /* ================= 互动与拍照 ================= */
 function benchSeat(o){
@@ -1482,6 +1514,29 @@ const BENCH_FACES=(()=>{
   }
   return out;
 })();
+/* 长椅面片近平面裁剪：贴近长椅时不再整面丢弃（旧实现只要有一个顶点 ff<20 就整面跳过，
+   导致靠近时坐板/靠背/扶手一块块突然消失）。这里在相机空间对 ff>=BENCH_NEAR 做 Sutherland–Hodgman 裁剪，
+   再投影并在 GL 里用扇形三角化绘制，任何角度都连续。 */
+const BENCH_NEAR=14;
+function benchFacePoly(f,o,ca,sa,baseY,eyeY){
+  const a=[],fv=f.v;
+  for(const q of fv){
+    const wx=o.x+q[0]*ca+q[2]*sa,wz=o.z-q[0]*sa+q[2]*ca;
+    const dx=wx-cam.x,dz=wz-cam.z;
+    a.push({rr:dx*cs-dz*sn,ff:dz*cs+dx*sn,ek:eyeY-(baseY+q[1])});
+  }
+  const out=[];
+  for(let i=0;i<a.length;i++){
+    const A=a[i],B=a[(i+1)%a.length],ia=A.ff>=BENCH_NEAR,ib=B.ff>=BENCH_NEAR;
+    if(ia)out.push(A);
+    if(ia!==ib){const t=(BENCH_NEAR-A.ff)/(B.ff-A.ff);
+      out.push({rr:A.rr+(B.rr-A.rr)*t,ff:BENCH_NEAR,ek:A.ek+(B.ek-A.ek)*t});}
+  }
+  if(out.length<3)return null;
+  let sf=0;
+  const pts=out.map(q=>{const k=focal/q.ff;sf+=q.ff;return{x:vw/2+q.rr*k,y:horizon+q.ek*k,f:q.ff};});
+  return{pts,avgF:sf/pts.length};
+}
 /* 长椅拆成“面”来做深度判断：
    - 每个可见面按自己的平均深度 f 加入全局 list，与树/草/花/灯/玩家一起从远到近排序，
      所以长椅和旁边物体的前后遮挡是逐面比较的，不再整把椅子一个中心深度；
@@ -1501,17 +1556,8 @@ function benchPush(o,p,s,night,amb,al,list){
     const wxC=o.x+cxL*ca+czL*sa,wzC=o.z-cxL*sa+czL*ca;
     // 背面剔除：相机在 (cam.x, eyeY, cam.z)
     if(nxW*(cam.x-wxC)+f.ny*(eyeY-(baseY+cyL))+nzW*(cam.z-wzC)<=0)continue;
-    const pts=[];let sf=0,ok=true;
-    for(const q of f.v){
-      const wx=o.x+q[0]*ca+q[2]*sa,wz=o.z-q[0]*sa+q[2]*ca;
-      const dx=wx-cam.x,dz=wz-cam.z,ff=dz*cs+dx*sn;
-      if(ff<20){ok=false;break;}
-      const rr=dx*cs-dz*sn,sc=focal/ff;
-      pts.push({x:vw/2+rr*sc,y:horizon+(eyeY-(baseY+q[1]))*sc});
-      sf+=ff;
-    }
-    if(!ok)continue;
-    list.push({o:{t:"bf",pts,br:f.br,c:f.c},p:{f:sf/4},al});
+    const poly=benchFacePoly(f,o,ca,sa,baseY,eyeY);if(!poly)continue;
+    list.push({o:{t:"bf",pts:poly.pts,br:f.br,c:f.c},p:{f:poly.avgF},al});
   }
 }
 function drawBenchShadow(o,p,s,night){
@@ -1520,8 +1566,8 @@ function drawBenchShadow(o,p,s,night){
 function drawBenchFace(o,amb){
   const c=fc([o.c[0]*o.br,o.c[1]*o.br,o.c[2]*o.br],amb);
   ctx.fillStyle=c;
-  ctx.beginPath();ctx.moveTo(o.pts[0].x,o.pts[0].y);
-  ctx.lineTo(o.pts[1].x,o.pts[1].y);ctx.lineTo(o.pts[2].x,o.pts[2].y);ctx.lineTo(o.pts[3].x,o.pts[3].y);
+  ctx.beginPath();
+  for(let i=0;i<o.pts.length;i++){const q=o.pts[i];if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);}
   ctx.closePath();ctx.fill();
 }
 function peerPose(pr){
@@ -1782,21 +1828,39 @@ function drawFog(sky){
   ctx.fillStyle=g;ctx.fillRect(0,horizon-6,vw,vh*.12);
 }
 function drawSun(sky){
-  if(clock<=.30||clock>=.86)return;
+  // 太阳高度 e：日出 .01 → 日落 .67 之间走正弦日弧（0 地平线、+1 正午），夜间用半弧接续到下次日出
+  // （-1 夜半），全程连续不再按 clock 区间硬切；落下去后保留一段贴地平线的霞光再渐隐，日出对称。
+  // 远山脊线约在地平线上方 ~100px（≈e .41），所以太阳约在 .10 从山脊后升起、.58 沉入山脊，
+  // 与“清晨(.02-.12)/日落(.55-.66)/暮色(.66-.78)”的时段对齐；霞光到 e=-.5 才散尽（约 .725/.945）。
+  let e;
+  if(clock>=.01&&clock<=.67)e=Math.sin(Math.PI*(clock-.01)/.66);
+  else{const w=clock>.67?(clock-.67)/.33:(clock+1-.67)/.33;e=-Math.sin(Math.PI*w);}
+  if(e<-.5)return;
   const d=SUN_AZ-cam.yaw;
   if(Math.abs(d)>=1.28)return;
-  const drop=clamp((clock-.34)/.48,0,1);   // .34 → .82：太阳从高空慢慢沉到山脊后面
-  const sx=vw/2+Math.tan(d)*focal,sy=horizon-250+drop*135;
-  const col=mix([255,246,206],[255,104,52],clamp(drop/.85,0,1));
+  const vis=e>0?1:clamp((e+.5)/.5,0,1);       // 地平线以下：余晖随 e 0→-.5 渐隐
+  const warm=clamp((1-e)*.8,0,1);             // 越贴近/越过地平线越暖红
+  const drop=clamp(1-e,0,1);
+  const col=mix([255,246,206],[255,104,52],warm);
   const rad=Math.max(70,vh*.18)*(1+drop*.25);
+  const sx=vw/2+Math.tan(d)*focal;
+  const sy=horizon-e*250;                     // e=1 正午高空（原地平线上 250），e=0 地平线，e<0 沉到地平线下
+  const gy=Math.min(sy,horizon);              // 落下去后光晕压在视平线上，形成霞光
   ctx.save();ctx.beginPath();ctx.rect(0,0,vw,horizon+2);ctx.clip();
   ctx.globalCompositeOperation="lighter";
-  const ga=.8*(1-sky.amb*.42);   // 白天光晕弱一点，避免正午过曝，日落时保留强光
-  const gg=ctx.createRadialGradient(sx,sy,2,sx,sy,rad);
-  gg.addColorStop(0,rgb(col,ga));gg.addColorStop(.32,rgb(col,ga*.38));gg.addColorStop(1,rgb(col,0));
-  ctx.fillStyle=gg;ctx.fillRect(sx-rad,sy-rad,rad*2,rad*2);
+  const ga=.8*(1-sky.amb*.42)*vis;            // 白天光晕弱一点，日落/日出保留强光，霞光段渐隐
+  if(ga>.012){
+    const gg=ctx.createRadialGradient(sx,gy,2,sx,gy,rad);
+    gg.addColorStop(0,rgb(col,ga));gg.addColorStop(.32,rgb(col,ga*.38));gg.addColorStop(1,rgb(col,0));
+    ctx.fillStyle=gg;ctx.fillRect(sx-rad,gy-rad,rad*2,rad*2);
+  }
+  ctx.globalCompositeOperation="source-over";
+  // 太阳本体也在裁剪内绘制：沉到地平线/远山（随后绘制的山脊会挡住）以下时被平滑裁掉，不再整轮突然消失
+  if(e>-.16){
+    const r=rad*.15;
+    ell(sx,sy,r,r,rgb(mix(col,[255,255,240],.3)));
+  }
   ctx.restore();
-  ell(sx,sy,rad*.15,rad*.15,rgb(mix(col,[255,255,240],.3)));
 }
 function drawBirds(sky){
   // 飞鸟：属于天空/远景层（画在远山之前、所有树和地面之前），飞过树冠后面时会被树自然遮住
@@ -2493,26 +2557,21 @@ function drawObjectsGL(sky){
     const rx=(80*.55*Math.abs(Math.cos(rel))+28*.9*Math.abs(Math.sin(rel)))*s;
     const ry=(18*.55*Math.abs(Math.cos(rel))+80*.18*Math.abs(Math.sin(rel)))*s+2*s;
     const sunSide=Math.sin(SUN_AZ-cam.yaw);
-    const kx=rx*32/30,ky=ry*32/30,sx=p.x-sunSide*30*s,sy=p.y+2*s;
-    pushQuad([{x:sx-kx,y:sy-ky},{x:sx+kx,y:sy-ky},{x:sx-kx,y:sy+ky},{x:sx+kx,y:sy+ky}],
-             [p.f+30,p.f+30,p.f+30,p.f+30],uv4(SPR.shadow),0,20/255,40/255,25/255,.2*(1-night*.7)*al,1);
+    // 阴影：贴近时渐隐（否则 p.s 很大，半透明阴影块会糊满屏幕）；椅体本身不淡出
+    const shF=clamp((p.f-18)/80,0,1);
+    if(shF>.01){
+      const kx=rx*32/30,ky=ry*32/30,sx=p.x-sunSide*30*s,sy=p.y+2*s;
+      pushQuad([{x:sx-kx,y:sy-ky},{x:sx+kx,y:sy-ky},{x:sx-kx,y:sy+ky},{x:sx+kx,y:sy+ky}],
+               [p.f+30,p.f+30,p.f+30,p.f+30],uv4(SPR.shadow),0,20/255,40/255,25/255,.2*(1-night*.7)*al*shF,1);
+    }
     const tr=al<.97;
     for(const f of BENCH_FACES){
       const cxL=(f.v[0][0]+f.v[2][0])*.5,cyL=(f.v[0][1]+f.v[2][1])*.5,czL=(f.v[0][2]+f.v[2][2])*.5;
       const nxW=f.nx*ca+f.nz*sa,nzW=-f.nx*sa+f.nz*ca;
       const wxC=o.x+cxL*ca+czL*sa,wzC=o.z-cxL*sa+czL*ca;
       if(nxW*(cam.x-wxC)+f.ny*(eyeY-(baseY+cyL))+nzW*(cam.z-wzC)<=0)continue;
-      const pts=[],ds=[];let ok=true;
-      for(const q of f.v){
-        const wx=o.x+q[0]*ca+q[2]*sa,wz=o.z-q[0]*sa+q[2]*ca;
-        const dx=wx-cam.x,dz=wz-cam.z,ff=dz*cs+dx*sn;
-        if(ff<20){ok=false;break;}
-        const rr=dx*cs-dz*sn,sc=focal/ff;
-        pts.push({x:vw/2+rr*sc,y:horizon+(eyeY-(baseY+q[1]))*sc});
-        ds.push(ff);
-      }
-      if(!ok)continue;
-      pushQuad([pts[0],pts[1],pts[3],pts[2]],[ds[0],ds[1],ds[3],ds[2]],UV0,fogT,f.c[0]*f.br/255,f.c[1]*f.br/255,f.c[2]*f.br/255,al,tr?1:3);
+      const poly=benchFacePoly(f,o,ca,sa,baseY,eyeY);if(!poly)continue;
+      pushPoly(poly.pts,poly.pts.map(()=>fogT),f.c[0]*f.br/255,f.c[1]*f.br/255,f.c[2]*f.br/255,al,tr?1:3);
     }
   }
   // 水面（小溪、河流）作为深度层里的不透明几何写入 z-buffer：
@@ -2639,12 +2698,26 @@ function drawObjectsGL(sky){
     for(const o of getChunk2(tx,tz).objs){
       if(o.t==="pick"&&picked.has(o.id))continue;
       if(o.t==="bench"&&o===sitBench&&(sitState==="sit"||(sitState==="down"&&sitT>.55)||(sitState==="up"&&sitT<.45)))continue;
-      const p=proj(o.x,o.z,o.t==="bench"?18:46);if(!p||p.f>lim)continue;
+      let p;
+      if(o.t==="bench"){
+        // 长椅靠近时不再整体淡出：中心允许跨过近平面（面级裁剪在 benchGL 里做），只在整把都在身后时跳过
+        const dx0=o.x-cam.x,dz0=o.z-cam.z,ff0=dz0*cs+dx0*sn;
+        if(ff0<-160)continue;
+        const pf0=Math.max(10,ff0),sc0=focal/pf0;
+        p={x:vw/2+(dx0*cs-dz0*sn)*sc0,y:horizon+(camGroundY+eyeH-groundH(o.x,o.z))*sc0,f:ff0,s:sc0};
+      }else{
+        p=proj(o.x,o.z,46);if(!p||p.f>lim)continue;
+      }
       const oxr=o.r?o.r*p.s:(o.t==="bench"?95*p.s:0);
       if(p.x<-160-oxr||p.x>vw+160+oxr)continue;
+      if(o.t==="bench"){
+        const occ=terrainOcc(o.x,o.z);if(occ<=.02)continue;
+        const fogT=clamp((p.f-300)/1300,0,.72);
+        benchGL(o,p,p.s,occ,fogT);
+        continue;
+      }
       let al=clamp((p.f-70)/130,0,1);
-      if(o.t==="bench")al=clamp((p.f-26)/30,0,1);
-      else if(o.t==="pick")al=clamp((p.f-22)/30,0,1);
+      if(o.t==="pick")al=clamp((p.f-22)/30,0,1);
       if(al<=.02)continue;
       if(o.t==="tuft"){
         if(p.f>=920)continue;
@@ -2880,25 +2953,15 @@ function draw(){
 }
 
 /* ================= 主循环 ================= */
-let last=performance.now(),ftAvg=16,lastAdapt=0,fastN=0;
-const DP_MIN=.55;
-document.addEventListener("visibilitychange",()=>{last=performance.now();ftAvg=16;fastN=0;});
+let last=performance.now();
+document.addEventListener("visibilitychange",()=>{last=performance.now();});
 function loop(now){
   const dtMs=Math.min(80,now-last),dt=Math.min(.05,dtMs/1000);last=now;
-  ftAvg=ftAvg*.9+dtMs*.1;
-  // 动态分辨率：以 60fps 为目标；帧时长偏高（<~52fps）就逐档降 dprCap，连续两次有富余（>~76fps）再慢慢升回。
-  if(started&&now-lastAdapt>600){
-    lastAdapt=now;
-    if(ftAvg>26&&dprCap>DP_MIN){            // 明显低于 40fps：大步降档
-      dprCap=Math.max(DP_MIN,dprCap-(dprCap>1.15?.3:.18));resize();ftAvg=15.5;fastN=0;
-    }else if(ftAvg>19.5&&dprCap>DP_MIN){    // 低于 ~52fps：小步降档
-      dprCap=Math.max(DP_MIN,dprCap-.12);resize();ftAvg=15.5;fastN=0;
-    }else if(ftAvg<13.5&&dprCap<dprMax){    // 连续 3 次都有富余（>74fps）才慢慢升回
-      if(++fastN>=3){dprCap=Math.min(dprMax,dprCap+.06);resize();ftAvg=15.5;fastN=0;}
-    }else fastN=0;
-  }
+  // 动态分辨率已暂时关闭：固定按初始 dprCap 渲染（触屏 1.5 / 桌面 2）。
+  // 之前逐档 resize 会反复重建画布/清空俯视瓦片，反而带来顿挫；等后续方案更稳再启用。
   try{if(started)update(dt);draw();}catch(e){console.error(e);}
   requestAnimationFrame(loop);}
+window.__net=()=>({ok:net.ok,tries:net.tries,retryT:+net.retryT.toFixed(2),ws:net.ws?net.ws.readyState:null,lastMsg:net.lastMsg?Math.round(performance.now()-net.lastMsg):null,probeUntil:net.probeUntil});
 window.__gl=()=>GL.ok?Object.assign({ok:true,errs:GL.errs||[],keys:GL.SPR?Object.keys(GL.SPR):[]},GL.stats):{ok:false,errs:GL.errs||[]};
 window.__audio=()=>({state:AC?AC.state:null,muted,vol:master?+master.gain.value.toFixed(2):null,notes:noteCount,musicT:+musicT.toFixed(2),beat:musicStep});
 window.__tapTarget=()=>tapTarget?{x:Math.round(tapTarget.x),z:Math.round(tapTarget.z)}:null;
