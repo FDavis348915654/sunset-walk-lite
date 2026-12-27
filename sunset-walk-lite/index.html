@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.6.4</div>
+<div id="ver">v1.6.5</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.6.4</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.6.5</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.6.4";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.6.5";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -516,6 +516,19 @@ function lampLevel(t){
   return 0;
 }
 const SUN_AZ=.12, MOON_AZ=-.5;
+function sunAzAt(t){
+  // 太阳方位角：东升西落——日落在西边 SUN_AZ（路前方 +z），日出在东边 SUN_AZ+π（身后），
+  // 白天从东经右侧天空（SUN_AZ+π/2，正午）转到西，夜间继续西→东绕回，全天连续转一圈。
+  if(t>=.01&&t<=.67)return SUN_AZ+Math.PI*(1-(t-.01)/.66);
+  const w=t>.67?(t-.67)/.34:(t+1-.67)/.34;
+  return SUN_AZ-Math.PI*w;
+}
+function sunElevAt(t){
+  // 太阳高度 e：日出 .01 → 日落 .67 正弦日弧（0 地平线、+1 正午），夜间 -sin 半弧接回下次日出
+  if(t>=.01&&t<=.67)return Math.sin(Math.PI*(t-.01)/.66);
+  const w=t>.67?(t-.67)/.34:(t+1-.67)/.34;
+  return -Math.sin(Math.PI*w);
+}
 
 /* ================= 状态 ================= */
 const cam={x:0,z:0,yaw:0,pitch:0};
@@ -1323,13 +1336,24 @@ function drawObjects(sky){
     for(const o of getChunk2(tx,tz).objs){
     if(o.t==="pick"&&picked.has(o.id))continue;
     if(o.t==="bench"&&o===sitBench&&(sitState==="sit"||(sitState==="down"&&sitT>.55)||(sitState==="up"&&sitT<.45)))continue;
-    const p=proj(o.x,o.z,o.t==="bench"?18:46);if(!p||p.f>lim)continue;
+    let p;
+    if(o.t==="bench"){
+      // 长椅与 GL 路径一致：允许中心越过近平面（面级近裁剪在 benchPush/benchFacePoly 里做），靠近不淡出
+      const dx0=o.x-cam.x,dz0=o.z-cam.z,ff0=dz0*cs+dx0*sn;
+      if(ff0<-160)continue;
+      const pf0=Math.max(10,ff0),sc0=focal/pf0;
+      p={x:vw/2+(dx0*cs-dz0*sn)*sc0,y:horizon+(camGroundY+eyeH-groundH(o.x,o.z))*sc0,f:ff0,s:sc0};
+    }else{
+      p=proj(o.x,o.z,46);if(!p||p.f>lim)continue;
+    }
     const oxr=o.r?o.r*p.s:(o.t==="bench"?95*p.s:0);   // 按物体实际屏幕尺寸放宽边缘余量，贴近屏幕边缘时不会露出半棵树
     if(p.x<-160-oxr||p.x>vw+160+oxr)continue;
-    // 长椅矮、要走到跟前坐下：单独用更近的渐隐，不随树的贴脸淡出一起消失
+    if(o.t==="bench"){
+      const occ0=terrainOcc(o.x,o.z);if(occ0<=.02)continue;
+      benchPush(o,p,p.s,night,amb,occ0,list);continue;
+    }
     let al=clamp((p.f-70)/130,0,1);
-    if(o.t==="bench")al=clamp((p.f-26)/30,0,1);
-    else if(o.t==="pick")al=clamp((p.f-22)/30,0,1);
+    if(o.t==="pick")al=clamp((p.f-22)/30,0,1);
     if(al<=.02)continue;
     if(o.t==="tuft"){                        // 草簇：收集到 920，按距离分档统一渐隐（见下方合批）
       if(p.f<920){const oc0=terrainOcc(o.x,o.z);if(oc0>.15)tufts.push({o,p});}
@@ -1346,7 +1370,6 @@ function drawObjects(sky){
     if(occ<=.02)continue;
     al*=occ;
     if(al<=.02)continue;
-    if(o.t==="bench"){benchPush(o,p,p.s,night,amb,al,list);continue;}   // 长椅按面级深度入列
     list.push({o,p,al});
     }
   }
@@ -1436,7 +1459,7 @@ function drawObjects(sky){
 function drawTree(o,p,s,night,amb){
   const x=p.x,y=p.y,h=o.h*s,r=o.r*s,w=Math.min(20,Math.max(3,o.r*.15*s));
   // 影子
-  const sunSide=Math.sin(SUN_AZ-cam.yaw);
+  const sunSide=Math.sin(sunAzAt(clock)-cam.yaw);
   if(!SPRITE_MODE)ell(x-sunSide*36*s,y+3*s,r*.78,r*.24,"rgba(20,40,25,"+(.18*(1-night*.7)).toFixed(3)+")");
   const th=Math.max(h*.3,h*.66-r*.45);   // 树干一定伸进树冠里，不留缝
   rr(x-w/2,y-th,w,th,Math.max(1,2*s),fc([128,98,68],amb));
@@ -1553,7 +1576,7 @@ function benchPush(o,p,s,night,amb,al,list){
   const baseY=groundH(o.x,o.z);
   const rx=(80*.55*Math.abs(Math.cos(rel))+28*.9*Math.abs(Math.sin(rel)))*s;
   const ry=(18*.55*Math.abs(Math.cos(rel))+80*.18*Math.abs(Math.sin(rel)))*s+2*s;
-  const sunSide=Math.sin(SUN_AZ-cam.yaw);
+  const sunSide=Math.sin(sunAzAt(clock)-cam.yaw);
   list.push({o:{t:"benchShadow",rx,ry,sunSide},p:{f:p.f+6,x:p.x,y:p.y,s},al});
   const eyeY=camGroundY+eyeH;
   for(const f of BENCH_FACES){
@@ -1837,11 +1860,9 @@ function drawSun(sky){
   // 太阳高度 e：日出 .01 → 日落 .67 之间走正弦日弧（0 地平线、+1 正午），夜间用半弧接续到下次日出
   // （-1 夜半），全程连续不再按 clock 区间硬切；远山脊线约在地平线上方 ~100px（≈e .41），
   // 所以太阳约在 .10 从山脊后升起、.58 沉入山脊；霞光由“贴地平线的横向暖色带”表现，渐隐到 e=-.5。
-  let e;
-  if(clock>=.01&&clock<=.67)e=Math.sin(Math.PI*(clock-.01)/.66);
-  else{const w=clock>.67?(clock-.67)/.33:(clock+1-.67)/.33;e=-Math.sin(Math.PI*w);}
+  const e=sunElevAt(clock);
   if(e<-.5)return;
-  const d=SUN_AZ-cam.yaw;
+  let d=sunAzAt(clock)-cam.yaw;while(d>Math.PI)d-=TAU;while(d<-Math.PI)d+=TAU;
   if(Math.abs(d)>=1.28)return;
   const vis=e>0?1:clamp((e+.5)/.5,0,1);       // 地平线以下：余晖随 e 0→-.5 渐隐
   const warm=clamp((1-e)*.8,0,1);             // 越贴近/越过地平线越暖红
@@ -2570,7 +2591,7 @@ function drawObjectsGL(sky){
     const baseY=groundH(o.x,o.z),eyeY=camGroundY+eyeH;
     const rx=(80*.55*Math.abs(Math.cos(rel))+28*.9*Math.abs(Math.sin(rel)))*s;
     const ry=(18*.55*Math.abs(Math.cos(rel))+80*.18*Math.abs(Math.sin(rel)))*s+2*s;
-    const sunSide=Math.sin(SUN_AZ-cam.yaw);
+    const sunSide=Math.sin(sunAzAt(clock)-cam.yaw);
     // 阴影：贴近时渐隐（否则 p.s 很大，半透明阴影块会糊满屏幕）；椅体本身不淡出
     const shF=clamp((p.f-18)/80,0,1);
     if(shF>.01){
