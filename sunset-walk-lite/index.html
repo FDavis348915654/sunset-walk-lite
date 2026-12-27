@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.6.3</div>
+<div id="ver">v1.6.4</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.6.3</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.6.4</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.6.3";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.6.4";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -525,7 +525,7 @@ let sitState="idle",sitT=0,sitA={x:0,z:0,yaw:0},sitB={x:0,z:0,yaw:0};   // 坐�
 const SIT_DUR=.52;
 let steps=0,distTotal=0,found={},nearBench=null,nearPick=null;
 let started=false,lastStep=0,captionT=0,toastT=0,lineTimer=7,lineIdx=0,hudT=0;
-let autoWalk=false,edgeWarnT=0,autoDirX=0,autoDirZ=1,viewLookT=0,topView=false;
+let autoWalk=false,edgeWarnT=0,autoDirX=0,autoDirZ=1,autoSign=1,viewLookT=0,topView=false;
 // 设置记忆：声音开关 / 时间暂停 / 视角偏好，刷新或重新打开后保留
 let settings={muted:false,paused:false,topView:false};
 try{const st=JSON.parse(localStorage.getItem("sunset_set")||"{}")||{};settings={muted:!!st.muted,paused:!!st.paused,topView:!!st.topView};}catch(e){}
@@ -709,8 +709,13 @@ function toggleAuto(){
   if(!started)return;
   autoWalk=!autoWalk;viewLookT=0;if(autoWalk)tapTarget=null;
   if(autoWalk&&sitting)standUp();
+  if(autoWalk){
+    // 朝道路哪边就自动走哪边：按当前面向与道路切线（+z 方向）的点积决定沿路前进还是折返，启动时锁定
+    const tdx=pathX(cam.z+10)-pathX(cam.z-10);
+    autoSign=(Math.sin(cam.yaw)*tdx+Math.cos(cam.yaw)*20)>=0?1:-1;
+  }
   drawAutoBtn();
-  if(autoWalk)say("自动走：沿路往前。可以随时拖动画面上下左右看风景，松手一会儿视线会回到路上；推摇杆或再按一次才停下。",5.5);
+  if(autoWalk)say("自动走：沿路朝你面向的方向走。可以随时拖动画面上下左右看风景，松手一会儿视线会回到路上；推摇杆或再按一次才停下。",5.5);
   else say("停下来了，自己走。",3);
 }
 $("autoBtn").addEventListener("click",e=>{e.preventDefault();toggleAuto();});
@@ -975,7 +980,7 @@ function update(dt){
   if(autoWalk){
     if(Math.abs(mv)>.25||Math.abs(strafe)>.25||(topView&&Math.hypot(ivx,ivz)>.25)){stopAuto();say("好，交给你了。",2.5);}
     else{
-      const ahead=cam.z+140,tx=pathX(ahead);
+      const ahead=cam.z+autoSign*140,tx=pathX(ahead);
       let hx=tx-cam.x,hz=ahead-cam.z;const hl=Math.hypot(hx,hz)||1;hx/=hl;hz/=hl;
       autoDirX=hx;autoDirZ=hz;
       const turning=!topView&&(drag.id!==null||Math.abs(drag.vel)>.2);
