@@ -6,7 +6,7 @@
 ## 0. 一句话现状
 
 《走到日落》第一人称散步模拟器：单文件前端（`sunset-walk-lite/index.html`，约 13 万字符）+ 零依赖 Node 联机服务（`sunset-walk-lite/server.js`）。
-当前版本 **v1.6.5**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
+当前版本 **v1.6.6**；线上地址：<https://ab203bbec0fd16e3f.app.workbuddy.host/?sharecode=D7FT7HYSTX>。
 
 **用户约定（必须遵守）**
 - 每次改动都要：**递增版本号**（`#ver` 文本 + `const VER` + 出发界面 `#veilVer` 同步改，每次 +0.0.1），并直接发布线上。
@@ -122,7 +122,7 @@
 
 | 功能 | 位置/名字 |
 |---|---|
-| 版本号 | `#ver` 文本 + `const VER="v..."`（两处一起改） |
+| 版本号 | `#ver` + `#veilVer` + `const VER`（三处一起改） |
 | 响应式 / FOV | `resize()` |
 | 地形/水 | `pathX / riverHalf / riverX / creekX / creekSurf / groundH / riverSurf / inWater / computeSil / terrainOcc / terrainClipPath` |
 | 区块生成 | `getChunk2 / roadObjsFor` |
@@ -154,6 +154,7 @@
 - v1.3.1：溪谷深度网格横断面从 9 列加密为 25 列（河槽附近 4~9 单位），修水面被矩形色块遮挡。
 - v1.3.2：横屏/桌面 FOV 优化（原来 `1.6-.22*ar` 越宽越窄；现在横屏按纵向 ≥63° 反推，16:9 约 95°、手机横屏约 106°，竖屏不变）。
 - v1.4.9 / v1.5.0 服务器：`ROOM_MAX=8`，房间满员不再拒绝，而是自动溢出到同系列新房间（`baseRoom` 满 → `baseRoom-2` → `-3`…，房间名后缀截到 24 字符；`welcome` 带实际 `room`；各房间广播互相隔离）。实测 19 人分到 8/8/3 且跨房收不到消息。
+- v1.6.6：声音开关平滑过渡——用户反馈关声音时有一声刺耳的“啪”；原因是 `toggleSound` 直接写 `master.gain.value=0/.62`，阶跃切割正在播放的风声/环境音。① 新增 `fadeMaster(target,dur)`：`cancelScheduledValues(now)` → `setValueAtTime(cur,now)` → `linearRampToValueAtTime(target,now+dur)`（异常时回退直接赋值），位于 `audioInit` 之后。② `toggleSound`：关 0.12s 渐隐、开 0.18s 渐显（`fadeMaster(muted?0:.62, muted?.12:.18)`）；`bStart` 启动音频也走 `fadeMaster(...,.08)`（创建时 `master.gain.value` 初值保留）。③ `muted` 仍立即翻转，新触发的 `tone/softTone/noise` 直接跳过，只让已发声的节点随 master 淡出。④ 自测（手机视口 + 真实 CDP 点击）：`__audio().vol` 关声 0.62→0.4→0.18→0（约 108ms，符合 0.12s 线性），开声 0→0.15→0.29→0.44→0.59→0.62（约 200ms，符合 0.18s），全程无异常、按钮 ♪/♪̸ 与 `muted` 状态同步。
 - v1.6.5：太阳东升西落 + 全面自测——① 新增 `sunAzAt(t)` / `sunElevAt(t)`：日落在西 `SUN_AZ=.12`（路前 +z），日出在东 `SUN_AZ+π`（身后），白天 az 从 `SUN_AZ+π` 经右侧正午 `SUN_AZ+π/2` 递减到 `SUN_AZ`，夜间 `SUN_AZ-π*w` 继续绕回，全天转一圈连续；`drawSun` 用方位角差 `d=sunAzAt(clock)-cam.yaw`（归一到 ±π）判可见；所有影子 `sunSide` 由固定 `SUN_AZ` 改为 `sunAzAt(clock)` 跟随太阳方位。② 顺带修正夜间半弧映射分母 `.33→.34`（原午夜 e=0 且 0 点附近出现 e>0 小跳变；现在午夜 e≈-1、与日出/日落连续）。③ 2D 回退路径 `drawObjects` 的长椅也改为允许越过近平面、不按距离淡出（与 GL 路径一致，`benchFacePoly` 裁剪）。④ 自测：正向自动走 300→389、背向 300→214；长椅 35/15 距离完整、点击坐下 `sitting/sitState=sit`；俯视走瓦片 32fps、两名假玩家+表情显示正常；WS ping→pong、远端位置出现、leave 后在线数-1；旋转横屏画布 1266×585；禁 WebGL 回退：第一/俯视/长椅 2D 路径无报错；日出东向截图见低空太阳、面向西清晨看不到太阳（在身后）、正午在右侧高空。
 - v1.6.4：自动走跟随面向方向——原来 `toggleAuto` 后 `ahead=cam.z+140` 永远朝 +z 走，背对路（面向 -z）时也会强行掉头；新增 `autoSign`：启动时按当前面向 `(sin yaw,cos yaw)` 与道路切线 `(pathX(z+10)-pathX(z-10), 20)` 的点积取 ±1（启动时锁定，漫游看风景转 180° 不会中途反走），`ahead=cam.z+autoSign*140`，视线回正也朝该方向；俯视模式同样生效；提示文案改为“沿路朝你面向的方向走”。实测正向 z 300→428、背向 300→123 且 yaw 收敛到 π、中途转头方向不翻转、俯视背向 300→130。
 - v1.6.3：云朵不再糊成大片黄斑——用户反馈“还是有大片黄颜色的背景”（实为日落时云团过大过亮）：`csz` 半径 `60+vh*.12*sz` → `30+vh*.058*sz`（手机单云直径从近 400px 缩到 130~190px），日落云色 `[255,170,140]`→`[255,188,155]`、与天空混合比 .62→.52、透明度 `(.34+amb*.34)*(1-night*.42)` → `(.24+amb*.22)*(1-night*.5)`，并多叠一小团 `ell(x-w*.22,y-w*.12,w*.34,w*.16,a*.8)` 让轮廓不像一块平椭圆。

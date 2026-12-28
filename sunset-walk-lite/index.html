@@ -177,7 +177,7 @@
 <body>
 <canvas id="game"></canvas>
 <canvas id="gl"></canvas>
-<div id="ver">v1.6.5</div>
+<div id="ver">v1.6.6</div>
 
 <div class="ui glass" id="hud">
   <div><b id="sDist">0 m</b><span>里程</span></div>
@@ -218,7 +218,7 @@
   <div class="card">
     <h1>走到日落</h1>
     <div class="sub">A FIRST-PERSON WALK · 第一人称散步</div>
-    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.6.5</span></div>
+    <div class="egg" style="margin:-10px 0 12px;letter-spacing:.5px">当前版本 <span id="veilVer">v1.6.6</span></div>
     <p>一条林间小路，一直通到太阳落下去的地方。</p>
     <p>没有任务，没有终点，天会自己慢慢黑下来。<br>走累了，就找张长椅坐一会儿。</p>
     <div class="keys">
@@ -239,7 +239,7 @@
 "use strict";
 /* ================= 基础 ================= */
 const $=id=>document.getElementById(id);
-const VER="v1.6.5";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
+const VER="v1.6.6";   // 版本号：每次有改动都提升（左下角 + 出发界面显示，方便确认线上是否已更新）
 const cv=$("game");let ctx=cv.getContext("2d");
 let vw=innerWidth,vh=innerHeight,dpr=1,dprCap=2,dprMax=2,focal=800,horizon=0,topSc=.8;
 function resize(){vw=innerWidth;vh=innerHeight;dpr=Math.min(devicePixelRatio||1,dprCap);
@@ -586,6 +586,16 @@ function audioInit(){if(AC)return;try{
   const f=AC.createBiquadFilter();f.type="lowpass";f.frequency.value=280;
   windG=AC.createGain();windG.gain.value=.018;s.connect(f);f.connect(windG);windG.connect(master);s.start();
 }catch(e){AC=null;}}
+// 音量平滑过渡：直接改 gain.value 会产生阶跃，关声音时持续的风声/正在发声的振荡器会被硬切出一声“啪”的爆音
+function fadeMaster(target,dur){
+  if(!AC||!master)return;
+  try{
+    const now=AC.currentTime,cur=master.gain.value;
+    master.gain.cancelScheduledValues(now);
+    master.gain.setValueAtTime(cur,now);
+    master.gain.linearRampToValueAtTime(target,now+dur);
+  }catch(e){if(master)master.gain.value=target;}
+}
 addEventListener("pointerdown",()=>{if(AC&&AC.state==="suspended")AC.resume();},{passive:true});
 function tone(f,dur,type,vol,slide,at){if(!AC||muted)return;try{noteCount++;
   const st=AC.currentTime+(at||0),o=AC.createOscillator(),g=AC.createGain();
@@ -703,7 +713,7 @@ function topTap(sx,sy){
 }
 
 $("act").addEventListener("pointerdown",e=>{e.preventDefault();doInteract();});
-$("bStart").addEventListener("click",()=>{started=true;audioInit();if(AC&&AC.state==="suspended")AC.resume();if(master)master.gain.value=muted?0:.62;
+$("bStart").addEventListener("click",()=>{started=true;audioInit();if(AC&&AC.state==="suspended")AC.resume();if(master)fadeMaster(muted?0:.62,.08);
   // 出生点小范围随机（沿路 0~160、横向 ±30）：同房间多人同时进来不会叠在同一个位置互相看不见
   {
     const z0=16+Math.random()*144,off=(Math.random()*2-1)*30;
@@ -749,7 +759,8 @@ function toggleSound(){
   if(!AC)audioInit();
   if(AC&&AC.state==="suspended")AC.resume();
   muted=!muted;
-  if(master)master.gain.value=muted?0:.62;   // 风声/音乐/音效都走 master，一起静音
+  // 风声/音乐/音效都走 master：关声音 0.12s 渐隐、开声音 0.18s 渐显，避免硬切爆音
+  fadeMaster(muted?0:.62,muted?.12:.18);
   $("bSound").textContent=muted?"♪̸":"♪";
   $("bSound").classList.toggle("on",!muted);
   saveSettings();
